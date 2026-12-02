@@ -65,6 +65,7 @@ public class FileLoadOperation {
     private boolean isVideoDocument;
 
     public volatile boolean caughtPremiumFloodWait;
+    private boolean floodWaitWindowReduced;
     public void setStream(FileLoadOperationStream stream, boolean streamPriority, long streamOffset) {
 //        FileLog.e("FileLoadOperation " + getFileName() + " setStream(" + stream + ")");
         this.stream = stream;
@@ -872,6 +873,13 @@ public class FileLoadOperation {
         return start(stream, streamOffset, streamPriority);
     }
 
+    static int shrinkRequestWindowForFloodWait(int currentMaxRequests) {
+        if (currentMaxRequests <= 4) {
+            return Math.max(1, currentMaxRequests);
+        }
+        return Math.max(4, currentMaxRequests / 2);
+    }
+
     static boolean usePlaybackRequestWindow(FileLoadOperationStream stream, int type, boolean story,
                                             long size, long bigFileThreshold, int boost) {
         return stream instanceof FileStreamLoadOperation && type == ConnectionsManager.FileTypeVideo &&
@@ -1664,6 +1672,11 @@ public class FileLoadOperation {
         // Keep the temp file and range metadata so the download can be resumed.
         if (!isPreloadVideoOperation && !preload && cacheFileTemp != null &&
                 !FileDownloadIntegrity.canFinish(totalBytesCount, downloadedBytes, notLoadedBytesRanges)) {
+            if (BuildVars.LOGS_ENABLED) {
+                FileLog.w("FileLoadOperation incomplete finish blocked file=" + getFileName() +
+                        " total=" + totalBytesCount + " downloaded=" + downloadedBytes +
+                        " missingRanges=" + (notLoadedBytesRanges == null ? 0 : notLoadedBytesRanges.size()));
+            }
             onFail(false, 0);
             return;
         }
@@ -2226,6 +2239,12 @@ public class FileLoadOperation {
                 }
             } else if (error.text.contains("RETRY_LIMIT")) {
                 onFail(false, 2);
+            } else if (error.text.contains("FLOOD_WAIT")) {
+                currentMaxDownloadRequests = shrinkRequestWindowForFloodWait(currentMaxDownloadRequests);
+                if (BuildVars.LOGS_ENABLED) {
+                    FileLog.w("FileLoadOperation flood wait, reduced window to " + currentMaxDownloadRequests + " file=" + fileName);
+                }
+                onFail(false, 0);
             } else {
                 if (BuildVars.LOGS_ENABLED) {
                     if (location != null) {
@@ -2382,6 +2401,16 @@ public class FileLoadOperation {
         }
         if (BuildVars.LOGS_ENABLED && FULL_LOGS) {
             FileLog.d(fileName + " startDownloadRequest");
+        }
+        if (caughtPremiumFloodWait && !floodWaitWindowReduced) {
+            floodWaitWindowReduced = true;
+            int reduced = shrinkRequestWindowForFloodWait(currentMaxDownloadRequests);
+            if (reduced < currentMaxDownloadRequests) {
+                currentMaxDownloadRequests = reduced;
+                if (BuildVars.LOGS_ENABLED) {
+                    FileLog.w("FileLoadOperation premium flood wait, reduced window to " + currentMaxDownloadRequests + " file=" + fileName);
+                }
+            }
         }
         if (paused || reuploadingCdn || state != stateDownloading || requestingReference ||
                 (!isStory && streamPriorityStartOffset == 0 && (!nextPartWasPreloaded && (requestInfos.size() + delayedRequestInfos.size() >= currentMaxDownloadRequests))) ||

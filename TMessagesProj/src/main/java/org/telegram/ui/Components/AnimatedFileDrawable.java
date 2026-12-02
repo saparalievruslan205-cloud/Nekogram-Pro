@@ -140,7 +140,7 @@ public final class AnimatedFileDrawable extends BitmapDrawable implements Animat
     private boolean limitFps;
 
     public int repeatCount;
-    private final BitmapsCache bitmapsCache;
+    private BitmapsCache bitmapsCache;
     BitmapsCache.Metadata cacheMetadata;
 
     private static final ScheduledThreadPoolExecutor executor = new ScheduledThreadPoolExecutor(8, new ThreadPoolExecutor.DiscardPolicy());
@@ -202,25 +202,27 @@ public final class AnimatedFileDrawable extends BitmapDrawable implements Animat
             }
             if (bitmapsCache != null) {
                 bitmapsCache.recycle();
+                bitmapsCache = null;
             }
+            ArrayList<Bitmap> bitmapToRecycle = new ArrayList<>();
             if (renderingBuffer != null) {
-                renderingBuffer.recycle();
+                bitmapToRecycle.add(renderingBuffer.bitmap);
                 renderingBuffer = null;
             }
             if (nextRenderingBuffer != null) {
-                nextRenderingBuffer.recycle();
+                bitmapToRecycle.add(nextRenderingBuffer.bitmap);
                 nextRenderingBuffer = null;
             }
             if (nextRenderingBuffer2 != null) {
-                nextRenderingBuffer2.recycle();
+                bitmapToRecycle.add(nextRenderingBuffer2.bitmap);
                 nextRenderingBuffer2 = null;
             }
             if (backgroundBuffer != null) {
-                backgroundBuffer.recycle();
+                bitmapToRecycle.add(backgroundBuffer.bitmap);
                 backgroundBuffer = null;
             }
             if (generatingCacheBitmap != null) {
-                generatingCacheBitmap.recycle();
+                bitmapToRecycle.add(generatingCacheBitmap);
                 generatingCacheBitmap = null;
             }
             if (decodeQueue != null) {
@@ -230,29 +232,31 @@ public final class AnimatedFileDrawable extends BitmapDrawable implements Animat
             for (int i = 0; i < unusedBuffers.size(); i++) {
                 AnimatedFileBuffer buffer = unusedBuffers.get(i);
                 if (buffer != null) {
-                    buffer.recycle();
+                    bitmapToRecycle.add(buffer.bitmap);
                 }
             }
             unusedBuffers.clear();
             getPaint().setShader(null);
+            AndroidUtilities.recycleBitmaps(bitmapToRecycle);
             invalidateInternal();
             return;
         }
         if (!canLoadFrames()) {
+            ArrayList<Bitmap> bitmapToRecycle = new ArrayList<>();
             if (renderingBuffer != null) {
-                renderingBuffer.recycle();
+                bitmapToRecycle.add(renderingBuffer.bitmap);
                 renderingBuffer = null;
             }
             if (nextRenderingBuffer != null) {
-                nextRenderingBuffer.recycle();
+                bitmapToRecycle.add(nextRenderingBuffer.bitmap);
                 nextRenderingBuffer = null;
             }
             if (nextRenderingBuffer2 != null) {
-                nextRenderingBuffer2.recycle();
+                bitmapToRecycle.add(nextRenderingBuffer2.bitmap);
                 nextRenderingBuffer2 = null;
             }
             if (backgroundBuffer != null) {
-                backgroundBuffer.recycle();
+                bitmapToRecycle.add(backgroundBuffer.bitmap);
                 backgroundBuffer = null;
             }
             if (decodeQueue != null) {
@@ -260,9 +264,13 @@ public final class AnimatedFileDrawable extends BitmapDrawable implements Animat
                 decodeQueue = null;
             }
             for (int i = 0; i < unusedBuffers.size(); i++) {
-                unusedBuffers.get(i).recycle();
+                AnimatedFileBuffer buffer = unusedBuffers.get(i);
+                if (buffer != null) {
+                    bitmapToRecycle.add(buffer.bitmap);
+                }
             }
             unusedBuffers.clear();
+            AndroidUtilities.recycleBitmaps(bitmapToRecycle);
             invalidateInternal();
         }
     }
@@ -749,6 +757,7 @@ public final class AnimatedFileDrawable extends BitmapDrawable implements Animat
             }
             if (bitmapsCache != null) {
                 bitmapsCache.recycle();
+                bitmapsCache = null;
             }
 
             ArrayList<Bitmap> bitmapToRecycle = new ArrayList<>();

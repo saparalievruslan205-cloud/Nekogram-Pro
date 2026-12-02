@@ -200,6 +200,7 @@ public class StoryRecorder implements NotificationCenter.NotificationCenterDeleg
     private boolean pendingPhotoPickerSingleSelection;
     private boolean pendingPhotoPickerForAddingPart;
     private boolean photoPickerProcessing;
+    private java.util.concurrent.atomic.AtomicBoolean pickerCopyCancelled;
     private int pendingPhotoPickerMaxItems;
 
     private final WindowManager windowManager;
@@ -850,6 +851,10 @@ public class StoryRecorder implements NotificationCenter.NotificationCenterDeleg
     public void close(boolean animated) {
         if (!isShown) {
             return;
+        }
+        if (pickerCopyCancelled != null) {
+            pickerCopyCancelled.set(true);
+            pickerCopyCancelled = null;
         }
 
         if (privacySheet != null) {
@@ -7332,54 +7337,87 @@ public class StoryRecorder implements NotificationCenter.NotificationCenterDeleg
             return;
         }
         photoPickerProcessing = true;
+        if (pickerCopyCancelled != null) {
+            pickerCopyCancelled.set(true);
+        }
+        final java.util.concurrent.atomic.AtomicBoolean cancelFlag = pickerCopyCancelled = new java.util.concurrent.atomic.AtomicBoolean(false);
 
-        Utilities.globalQueue.postRunnable(() -> {
-            ArrayList<MediaController.PhotoEntry> entries = new ArrayList<>(selectedUris.size());
-            for (Uri uri : selectedUris) {
-                String path = null;
-                try {
-                    String mimeType = ApplicationLoader.applicationContext.getContentResolver().getType(uri);
-                    String fileName = MediaController.getFileName(uri);
-                    boolean isVisualMimeType = mimeType != null && (mimeType.startsWith("image/") || mimeType.startsWith("video/"));
-                    String extension = isVisualMimeType ? android.webkit.MimeTypeMap.getSingleton().getExtensionFromMimeType(mimeType) : null;
-                    if (!isVisualMimeType && fileName != null) {
-                        int dot = fileName.lastIndexOf('.');
-                        if (dot >= 0) {
-                            extension = fileName.substring(dot + 1);
-                        }
+        ArrayList<Uri> urisToCopy = new ArrayList<>(selectedUris.size());
+        for (Uri uri : selectedUris) {
+            if (forAddingPart) {
+                String mimeType = ApplicationLoader.applicationContext.getContentResolver().getType(uri);
+                if (mimeType == null) {
+                    String ext = MediaController.resolvePickedUriExtension(uri, null);
+                    if (!TextUtils.isEmpty(ext)) {
+                        mimeType = android.webkit.MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext.toLowerCase(java.util.Locale.US));
                     }
-                    if (!isVisualMimeType && !TextUtils.isEmpty(extension)) {
-                        mimeType = android.webkit.MimeTypeMap.getSingleton().getMimeTypeFromExtension(extension.toLowerCase(java.util.Locale.US));
+                }
+                if (mimeType != null && mimeType.startsWith("video/")) {
+                    continue;
+                }
+            }
+            urisToCopy.add(uri);
+        }
+        if (urisToCopy.isEmpty()) {
+            photoPickerProcessing = false;
+            return;
+        }
+
+        MediaController.copyPickedUrisWithMime(urisToCopy, currentAccount, null, (copiedFiles, skippedOversized) -> {
+            if (cancelFlag.get() || instance != this || windowView == null) {
+                MediaController.deletePickedFiles(copiedFiles);
+                photoPickerProcessing = false;
+                return;
+            }
+            if (!skippedOversized.isEmpty() && activity != null) {
+                String limitText = AndroidUtilities.formatFileSize(MediaController.getPickedFileSizeLimit(currentAccount));
+                android.widget.Toast.makeText(activity, LocaleController.getString(R.string.FileTooLarge) + " (" + limitText + ")", android.widget.Toast.LENGTH_SHORT).show();
+            }
+            if (copiedFiles.isEmpty()) {
+                photoPickerProcessing = false;
+                return;
+            }
+            MediaController.getPickerCopyQueue().postRunnable(() -> {
+                ArrayList<MediaController.PhotoEntry> entries = new ArrayList<>(copiedFiles.size());
+                for (int i = 0; i < copiedFiles.size(); i++) {
+                    MediaController.PickedFile pickedFile = copiedFiles.get(i);
+                    String path = pickedFile != null ? pickedFile.path : null;
+                    if (cancelFlag.get()) {
+                        deletePickedPhotoEntries(entries);
+                        MediaController.deletePickedFiles(copiedFiles.subList(i, copiedFiles.size()));
+                        AndroidUtilities.runOnUIThread(() -> photoPickerProcessing = false);
+                        return;
                     }
-                    boolean isVideo = mimeType != null && mimeType.startsWith("video/");
-                    if (forAddingPart && isVideo) {
-                        continue;
-                    }
-                    if (TextUtils.isEmpty(extension)) {
-                        extension = isVideo ? "mp4" : "jpg";
-                    }
-                    path = MediaController.copyFileToCache(uri, extension, FileLoader.DEFAULT_MAX_FILE_SIZE);
                     if (TextUtils.isEmpty(path)) {
                         continue;
                     }
-                    MediaController.PhotoEntry entry = createPhotoEntryFromPickedFile(path, isVideo);
-                    if (entry != null) {
-                        entries.add(entry);
-                    } else {
-                        new File(path).delete();
+                    try {
+                        boolean isVideo = pickedFile.isVideo();
+                        if (forAddingPart && isVideo) {
+                            MediaController.deletePickedCacheFile(path);
+                            continue;
+                        }
+                        MediaController.PhotoEntry entry = createPhotoEntryFromPickedFile(path, isVideo);
+                        if (entry != null) {
+                            entries.add(entry);
+                        } else {
+                            MediaController.deletePickedCacheFile(path);
+                        }
+                    } catch (Throwable e) {
+                        MediaController.deletePickedCacheFile(path);
+                        FileLog.e(e);
                     }
-                } catch (Throwable e) {
-                    if (path != null) {
-                        new File(path).delete();
-                    }
-                    FileLog.e(e);
                 }
-            }
-            AndroidUtilities.runOnUIThread(() -> {
-                photoPickerProcessing = false;
-                handlePickedStoryPhotos(entries, forAddingPart);
+                AndroidUtilities.runOnUIThread(() -> {
+                    photoPickerProcessing = false;
+                    if (cancelFlag.get()) {
+                        deletePickedPhotoEntries(entries);
+                        return;
+                    }
+                    handlePickedStoryPhotos(entries, forAddingPart);
+                });
             });
-        });
+        }, cancelFlag);
     }
 
     private MediaController.PhotoEntry createPhotoEntryFromPickedFile(String path, boolean isVideo) {
@@ -7391,19 +7429,26 @@ public class StoryRecorder implements NotificationCenter.NotificationCenterDeleg
                 String durationValue = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION);
                 String widthValue = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH);
                 String heightValue = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT);
+                String rotationValue = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION);
                 long durationMs = TextUtils.isEmpty(durationValue) ? 0 : Long.parseLong(durationValue);
                 if (durationMs <= 0) {
                     return null;
                 }
                 int width = TextUtils.isEmpty(widthValue) ? 0 : Integer.parseInt(widthValue);
                 int height = TextUtils.isEmpty(heightValue) ? 0 : Integer.parseInt(heightValue);
+                int rotation = TextUtils.isEmpty(rotationValue) ? 0 : Integer.parseInt(rotationValue);
+                if (rotation == 90 || rotation == 270) {
+                    int temp = width;
+                    width = height;
+                    height = temp;
+                }
                 int durationSeconds = Math.max(1, (int) (durationMs / 1000));
                 int imageId = path.hashCode();
                 String thumbPath = createPickedVideoThumbnail(path, retriever, width, height);
                 if (TextUtils.isEmpty(thumbPath)) {
                     return null;
                 }
-                MediaController.PhotoEntry entry = new MediaController.PhotoEntry(0, imageId, 0, path, 0, durationSeconds, true, width, height, file.length());
+                MediaController.PhotoEntry entry = new MediaController.PhotoEntry(0, imageId, 0, path, rotation, durationSeconds, true, width, height, file.length());
                 entry.thumbPath = thumbPath;
                 return entry;
             } catch (Throwable e) {
@@ -7490,6 +7535,9 @@ public class StoryRecorder implements NotificationCenter.NotificationCenterDeleg
             }
             outputEntry.editedMedia = true;
             paintView.appearAnimation(paintView.createPhoto(photos.get(0).path, false));
+            if (photos.size() > 1) {
+                deletePickedPhotoEntries(photos.subList(1, photos.size()));
+            }
             return;
         }
         if (currentPage != PAGE_CAMERA) {
@@ -7507,13 +7555,17 @@ public class StoryRecorder implements NotificationCenter.NotificationCenterDeleg
         fromGallery = true;
 
         if (collageLayoutView != null && collageLayoutView.hasLayout()) {
-            for (MediaController.PhotoEntry photo : photos) {
+            for (int i = 0; i < photos.size(); i++) {
+                MediaController.PhotoEntry photo = photos.get(i);
                 StoryEntry storyEntry = createStoryEntryFromPickedPhoto(photo);
                 if (collageLayoutView.push(storyEntry)) {
                     outputEntry = StoryEntry.asCollage(collageLayoutView.getLayout(), collageLayoutView.getContent());
                     mode = outputEntry.isVideo ? MODE_VIDEO : MODE_PHOTO;
                     modeSwitcherView.switchMode(mode);
                     recordControl.startAsVideo(mode == MODE_VIDEO);
+                    if (i + 1 < photos.size()) {
+                        deletePickedPhotoEntries(photos.subList(i + 1, photos.size()));
+                    }
                     break;
                 }
             }
@@ -7521,7 +7573,8 @@ public class StoryRecorder implements NotificationCenter.NotificationCenterDeleg
             return;
         }
 
-        for (MediaController.PhotoEntry photo : photos) {
+        for (int i = 0; i < photos.size(); i++) {
+            MediaController.PhotoEntry photo = photos.get(i);
             StoryEntry storyEntry = createStoryEntryFromPickedPhoto(photo);
             if (outputEntry == null) {
                 mode = storyEntry.isVideo ? MODE_VIDEO : MODE_PHOTO;
@@ -7535,6 +7588,9 @@ public class StoryRecorder implements NotificationCenter.NotificationCenterDeleg
                 }
                 if (entries.size() >= StoryEntry.MAX_ENTRIES) {
                     storyEntry.destroy(false);
+                    if (i + 1 < photos.size()) {
+                        deletePickedPhotoEntries(photos.subList(i + 1, photos.size()));
+                    }
                     break;
                 }
                 entries.add(storyEntry);
@@ -7573,13 +7629,13 @@ public class StoryRecorder implements NotificationCenter.NotificationCenterDeleg
         return storyEntry;
     }
 
-    private void deletePickedPhotoEntries(ArrayList<MediaController.PhotoEntry> photos) {
+    private void deletePickedPhotoEntries(List<MediaController.PhotoEntry> photos) {
         for (MediaController.PhotoEntry photo : photos) {
             if (photo.path != null) {
-                new File(photo.path).delete();
+                MediaController.deletePickedCacheFile(photo.path);
             }
             if (photo.thumbPath != null && !photo.thumbPath.startsWith("vthumb://")) {
-                new File(photo.thumbPath).delete();
+                MediaController.deletePickedCacheFile(photo.thumbPath);
             }
         }
     }

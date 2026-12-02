@@ -21,6 +21,7 @@ import java.util.Collection;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 
 /** A compact index of MediaStore rows. Only visible rows become PhotoEntry objects. */
@@ -30,12 +31,16 @@ public final class PagedGalleryIndex {
     private static final int MAX_REQUESTS = 4;
     private static final int IMAGE = MediaStore.Files.FileColumns.MEDIA_TYPE_IMAGE;
     private static final int VIDEO = MediaStore.Files.FileColumns.MEDIA_TYPE_VIDEO;
+    private static final DispatchQueue galleryIndexQueue = new DispatchQueue("galleryIndexQueue");
     private static PagedGalleryIndex sharedIndex;
     private static CancellationSignal sharedSignal;
     private static final ArrayList<Listener> waitingListeners = new ArrayList<>();
+    private static final HashSet<Listener> activeListeners = new HashSet<>();
     private static boolean sharedDirty;
+    private static long sharedIndexGeneration = -1L;
     private static Runnable pendingSharedRefresh;
     private static ContentObserver mediaStoreObserver;
+    private static Context observerContext;
     private static Runnable pendingMediaStoreChange;
     private static final Object uriLock = new Object();
     private static final ArrayList<Uri> pendingMediaUris = new ArrayList<>();
@@ -47,61 +52,170 @@ public final class PagedGalleryIndex {
     private static final int MAX_RECENT_MEDIA_ENTRIES = 2048;
 
     public static void warmUp(Context context) {
-        registerMediaStoreObserver(context.getApplicationContext());
-        if (hasGalleryPermission(context)) {
+        if (context != null && hasGalleryPermission(context)) {
             requestShared(context, null);
         }
     }
 
+    static boolean isVisualMediaUri(Uri uri) {
+        if (uri == null) {
+            return true;
+        }
+        String authority = uri.getAuthority();
+        if (authority != null && !MediaStore.AUTHORITY.equals(authority)) {
+            return false;
+        }
+        List<String> segments = uri.getPathSegments();
+        if (segments == null || segments.size() < 2) {
+            return false;
+        }
+        String mediaGroup = segments.get(1);
+        return "images".equals(mediaGroup) || "video".equals(mediaGroup);
+    }
+
     private static void registerMediaStoreObserver(Context context) {
-        if (mediaStoreObserver != null) {
+        if (mediaStoreObserver != null || context == null) {
             return;
         }
-        ContentResolver resolver = context.getContentResolver();
-        mediaStoreObserver = new ContentObserver(new Handler(context.getMainLooper())) {
+        final Context appContext = context.getApplicationContext();
+        ContentResolver resolver = appContext.getContentResolver();
+        mediaStoreObserver = new ContentObserver(new Handler(appContext.getMainLooper())) {
             @Override
             public void onChange(boolean selfChange) {
-                onGalleryChanged(context, null);
+                onGalleryChanged(appContext, null);
             }
 
             @Override
             public void onChange(boolean selfChange, Uri uri) {
-                onGalleryChanged(context, uri);
+                if (!isVisualMediaUri(uri)) {
+                    return;
+                }
+                onGalleryChanged(appContext, uri);
             }
 
             @Override
             public void onChange(boolean selfChange, Uri uri, int flags) {
-                onGalleryChanged(context, uri);
+                if (!isVisualMediaUri(uri)) {
+                    return;
+                }
+                onGalleryChanged(appContext, uri);
             }
 
             @Override
             public void onChange(boolean selfChange, Collection<Uri> uris, int flags) {
                 if (uris == null || uris.isEmpty()) {
-                    onGalleryChanged(context, null);
+                    onGalleryChanged(appContext, null);
                     return;
                 }
                 for (Uri uri : uris) {
-                    onGalleryChanged(context, uri);
+                    if (isVisualMediaUri(uri)) {
+                        onGalleryChanged(appContext, uri);
+                    }
                 }
             }
         };
         try {
             resolver.registerContentObserver(Uri.parse("content://media"), true, mediaStoreObserver);
+            observerContext = appContext;
         } catch (Throwable e) {
             mediaStoreObserver = null;
+            observerContext = null;
             FileLog.e(e);
         }
     }
 
+    private static void unregisterMediaStoreObserver() {
+        if (mediaStoreObserver != null && observerContext != null) {
+            try {
+                observerContext.getContentResolver().unregisterContentObserver(mediaStoreObserver);
+            } catch (Throwable e) {
+                FileLog.e(e);
+            }
+        }
+        mediaStoreObserver = null;
+        observerContext = null;
+        if (pendingMediaStoreChange != null) {
+            AndroidUtilities.cancelRunOnUIThread(pendingMediaStoreChange);
+            pendingMediaStoreChange = null;
+        }
+        synchronized (uriLock) {
+            pendingMediaUris.clear();
+        }
+    }
+
+    private static void maybeUnregisterObserverIfIdle() {
+        if (!activeListeners.isEmpty() || !waitingListeners.isEmpty()) {
+            return;
+        }
+        if (sharedIndex != null && !sharedIndex.pageListeners.isEmpty()) {
+            for (ArrayList<Listener> listeners : sharedIndex.pageListeners.values()) {
+                if (!listeners.isEmpty()) {
+                    return;
+                }
+            }
+        }
+        unregisterMediaStoreObserver();
+        if (sharedIndex != null) {
+            sharedDirty = true;
+        }
+    }
+
+    private static void clearSharedIndex() {
+        if (sharedSignal != null) {
+            sharedSignal.cancel();
+            sharedSignal = null;
+        }
+        if (pendingSharedRefresh != null) {
+            AndroidUtilities.cancelRunOnUIThread(pendingSharedRefresh);
+            pendingSharedRefresh = null;
+        }
+        if (sharedIndex != null) {
+            sharedIndex.close();
+            sharedIndex = null;
+        }
+        sharedDirty = false;
+        sharedIndexGeneration = -1L;
+        activeListeners.clear();
+        unregisterMediaStoreObserver();
+        notifyWaitingListeners(null);
+    }
+
+    private static long getMediaStoreGeneration(Context context) {
+        if (Build.VERSION.SDK_INT >= 30 && context != null) {
+            try {
+                return MediaStore.getGeneration(context, MediaStore.VOLUME_EXTERNAL);
+            } catch (Throwable ignore) {
+            }
+        }
+        return -1L;
+    }
+
     public static void requestShared(Context context, Listener listener) {
-        registerMediaStoreObserver(context.getApplicationContext());
-        if (!hasGalleryPermission(context)) {
+        if (context == null) {
             if (listener != null) {
                 listener.onIndexReady(null);
             }
             return;
         }
+        Context appContext = context.getApplicationContext();
+        if (!hasGalleryPermission(appContext)) {
+            clearSharedIndex();
+            if (listener != null) {
+                listener.onIndexReady(null);
+            }
+            return;
+        }
+        if (listener != null) {
+            activeListeners.add(listener);
+            registerMediaStoreObserver(appContext);
+        }
         if (sharedIndex != null) {
+            if (sharedDirty && sharedSignal == null && Build.VERSION.SDK_INT >= 30 && sharedIndexGeneration >= 0) {
+                long currentGen = getMediaStoreGeneration(appContext);
+                if (currentGen == sharedIndexGeneration) {
+                    sharedDirty = false;
+                }
+            }
             if (listener != null) {
                 listener.onIndexReady(sharedIndex);
             }
@@ -109,13 +223,13 @@ public final class PagedGalleryIndex {
                 return;
             }
         }
-        if (listener != null) {
+        if (listener != null && !waitingListeners.contains(listener)) {
             waitingListeners.add(listener);
         }
         if (sharedSignal != null || pendingSharedRefresh != null) {
             return;
         }
-        startSharedLoad(context.getApplicationContext());
+        startSharedLoad(appContext);
     }
 
     public static void onGalleryChanged(Context context) {
@@ -123,7 +237,7 @@ public final class PagedGalleryIndex {
     }
 
     public static void onGalleryChanged(Context context, Uri uri) {
-        if (context == null) {
+        if (context == null || !isVisualMediaUri(uri)) {
             return;
         }
         synchronized (uriLock) {
@@ -131,7 +245,6 @@ public final class PagedGalleryIndex {
         }
         Context appContext = context.getApplicationContext();
         AndroidUtilities.runOnUIThread(() -> {
-            registerMediaStoreObserver(appContext);
             if (pendingMediaStoreChange != null) {
                 AndroidUtilities.cancelRunOnUIThread(pendingMediaStoreChange);
             }
@@ -299,11 +412,14 @@ public final class PagedGalleryIndex {
         ));
         if (Build.VERSION.SDK_INT >= 29) {
             projectionList.add(MediaStore.MediaColumns.VOLUME_NAME);
+            if (mediaId >= 0) {
+                projectionList.add(MediaStore.MediaColumns.IS_PENDING);
+            }
         }
         String selection = MediaStore.Files.FileColumns.MEDIA_TYPE + " IN (?, ?) AND " +
                 MediaStore.Files.FileColumns.DATA + " IS NOT NULL AND " + MediaStore.Files.FileColumns.DATA + " != ''";
         ArrayList<String> args = new ArrayList<>(Arrays.asList(String.valueOf(IMAGE), String.valueOf(VIDEO)));
-        if (Build.VERSION.SDK_INT >= 29) {
+        if (Build.VERSION.SDK_INT >= 29 && mediaId < 0) {
             selection += " AND " + MediaStore.MediaColumns.IS_PENDING + " = 0";
         }
         if (mediaId >= 0) {
@@ -325,9 +441,13 @@ public final class PagedGalleryIndex {
                 queryArgs.putString(ContentResolver.QUERY_ARG_SQL_SORT_ORDER, order);
                 queryArgs.putInt(ContentResolver.QUERY_ARG_LIMIT, limit);
                 queryArgs.putString(ContentResolver.QUERY_ARG_SQL_LIMIT, String.valueOf(limit));
+                if (mediaId >= 0) {
+                    queryArgs.putInt(MediaStore.QUERY_ARG_MATCH_PENDING, MediaStore.MATCH_INCLUDE);
+                }
                 cursor = resolver.query(filesUri, projection, queryArgs, null);
             } else {
-                cursor = resolver.query(filesUri, projection, selection, selectionArgs, order + " LIMIT " + limit);
+                Uri queryUri = Build.VERSION.SDK_INT == 29 && mediaId >= 0 ? MediaStore.setIncludePending(filesUri) : filesUri;
+                cursor = resolver.query(queryUri, projection, selection, selectionArgs, order + " LIMIT " + limit);
             }
             if (cursor == null) {
                 return result;
@@ -335,6 +455,10 @@ public final class PagedGalleryIndex {
             result.emptyCursor = cursor.getCount() == 0;
             int rows = 0;
             while (rows++ < limit && cursor.moveToNext()) {
+                if (Build.VERSION.SDK_INT >= 29 && mediaId >= 0 && cursor.getColumnCount() > 15 && cursor.getInt(15) != 0) {
+                    // Row is temporarily hidden (IS_PENDING=1); keep it eligible for retry without deleting.
+                    continue;
+                }
                 int id = cursor.getInt(0);
                 int type = cursor.getInt(1);
                 int bucketId = cursor.isNull(2) ? 0 : cursor.getInt(2);
@@ -625,6 +749,8 @@ public final class PagedGalleryIndex {
 
     public static void removeSharedListener(Listener listener) {
         waitingListeners.remove(listener);
+        activeListeners.remove(listener);
+        maybeUnregisterObserverIfIdle();
     }
 
     public static boolean isSharedRefreshPending() {
@@ -641,12 +767,7 @@ public final class PagedGalleryIndex {
                 if (hasGalleryPermission(context)) {
                     startSharedLoad(context);
                 } else {
-                    sharedDirty = false;
-                    if (sharedIndex != null) {
-                        sharedIndex.close();
-                        sharedIndex = null;
-                    }
-                    notifyWaitingListeners(null);
+                    clearSharedIndex();
                 }
             }
         };
@@ -671,6 +792,7 @@ public final class PagedGalleryIndex {
             pendingSharedRefresh = null;
         }
         sharedDirty = false;
+        final long startGeneration = getMediaStoreGeneration(context);
         final CancellationSignal signal = sharedSignal = new CancellationSignal();
         load(context, signal, new Listener() {
             @Override
@@ -688,6 +810,7 @@ public final class PagedGalleryIndex {
                 if (index != null) {
                     PagedGalleryIndex old = sharedIndex;
                     sharedIndex = index;
+                    sharedIndexGeneration = startGeneration;
                     notifyWaitingListeners(index);
                     if (old != null) {
                         NotificationCenter.getGlobalInstance().postNotificationName(NotificationCenter.pagedGalleryIndexDidLoad);
@@ -801,10 +924,26 @@ public final class PagedGalleryIndex {
         }
     }
 
+    private static final class ByteList {
+        private byte[] values = new byte[16];
+        private int size;
+
+        private void add(byte value) {
+            if (size == values.length) {
+                byte[] bigger = new byte[values.length * 2];
+                System.arraycopy(values, 0, bigger, 0, size);
+                values = bigger;
+            }
+            values[size++] = value;
+        }
+    }
+
     private final Context context;
     private final int[] ids;
     private final long[] dates;
-    private final String[] volumes;
+    private final String[] volumeTable;
+    private final byte[] volumeIndices;
+    private final long[] stableIds;
     private final HashMap<String, SparseIntArray> basePositionsByVolume;
     private final ArrayList<Album> albums;
     private final ArrayList<Album> photoAlbums;
@@ -836,12 +975,17 @@ public final class PagedGalleryIndex {
     private final HashMap<String, MediaController.PhotoEntry> recentByKey = new HashMap<>();
     private boolean closed;
 
-    private PagedGalleryIndex(Context context, int[] ids, long[] dates, String[] volumes, HashMap<String, SparseIntArray> basePositionsByVolume, ArrayList<Album> albums,
+    private PagedGalleryIndex(Context context, int[] ids, long[] dates, String[] volumeTable, byte[] volumeIndices, HashMap<String, SparseIntArray> basePositionsByVolume, ArrayList<Album> albums,
                               ArrayList<Album> photoAlbums, Album allMedia, Album allPhotos, Album allVideos) {
         this.context = context.getApplicationContext();
         this.ids = ids;
         this.dates = dates;
-        this.volumes = volumes;
+        this.volumeTable = volumeTable;
+        this.volumeIndices = volumeIndices;
+        this.stableIds = new long[ids.length];
+        for (int i = 0; i < ids.length; i++) {
+            this.stableIds[i] = computeStableId(volumeTable[volumeIndices[i] & 0xFF], ids[i]);
+        }
         this.basePositionsByVolume = basePositionsByVolume;
         this.albums = albums;
         this.photoAlbums = photoAlbums;
@@ -850,10 +994,23 @@ public final class PagedGalleryIndex {
         this.allVideos = allVideos;
     }
 
+    private String volumeAt(int global) {
+        return volumeTable[volumeIndices[global] & 0xFF];
+    }
+
+    private static long computeStableId(String volume, int id) {
+        String key = mediaKey(volume, id);
+        long hash = 0xcbf29ce484222325L;
+        for (int i = 0; i < key.length(); i++) {
+            hash ^= key.charAt(i);
+            hash *= 0x100000001b3L;
+        }
+        return hash | Long.MIN_VALUE;
+    }
+
     public static void load(Context context, CancellationSignal signal, Listener listener) {
         final Context appContext = context.getApplicationContext();
-        Thread thread = new Thread(() -> {
-            android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND);
+        galleryIndexQueue.postRunnable(() -> {
             PagedGalleryIndex index = null;
             try {
                 index = build(appContext, signal);
@@ -864,14 +1021,15 @@ public final class PagedGalleryIndex {
             }
             final PagedGalleryIndex result = index;
             AndroidUtilities.runOnUIThread(() -> listener.onIndexReady(result));
-        }, "gallery-index");
-        thread.start();
+        });
     }
 
     private static PagedGalleryIndex build(Context context, CancellationSignal signal) {
         IntList idList = new IntList();
         LongList dateList = new LongList();
-        ArrayList<String> volumeList = new ArrayList<>();
+        ArrayList<String> volumeTableList = new ArrayList<>();
+        HashMap<String, Integer> volumeToIndex = new HashMap<>();
+        ByteList volumeIndexList = new ByteList();
         HashMap<String, SparseIntArray> basePositionsByVolume = new HashMap<>();
         IntList photoPositions = new IntList();
         IntList videoPositions = new IntList();
@@ -940,10 +1098,23 @@ public final class PagedGalleryIndex {
                 if (TextUtils.isEmpty(volume)) {
                     volume = "external";
                 }
+                Integer volIdx = volumeToIndex.get(volume);
+                if (volIdx == null) {
+                    if (volumeTableList.size() < 256) {
+                        volIdx = volumeTableList.size();
+                        volumeTableList.add(volume);
+                        volumeToIndex.put(volume, volIdx);
+                    } else {
+                        volIdx = 0;
+                        volume = volumeTableList.get(0);
+                    }
+                } else {
+                    volume = volumeTableList.get(volIdx);
+                }
                 int position = idList.size;
                 idList.add(id);
                 dateList.add(date);
-                volumeList.add(volume);
+                volumeIndexList.add((byte) volIdx.intValue());
                 basePositionsByVolume.computeIfAbsent(volume, ignored -> new SparseIntArray()).put(id, position);
                 allPositions.add(position);
                 if (type == IMAGE) {
@@ -993,12 +1164,11 @@ public final class PagedGalleryIndex {
         int size = idList.size;
         int[] ids = new int[size];
         long[] dates = new long[size];
-        String[] volumes = new String[size];
-        for (int i = 0; i < size; i++) {
-            ids[i] = idList.values[i];
-            dates[i] = dateList.values[i];
-            volumes[i] = volumeList.get(i);
-        }
+        byte[] volumeIndices = new byte[size];
+        System.arraycopy(idList.values, 0, ids, 0, size);
+        System.arraycopy(dateList.values, 0, dates, 0, size);
+        System.arraycopy(volumeIndexList.values, 0, volumeIndices, 0, size);
+        String[] volumeTable = volumeTableList.toArray(new String[0]);
         albums.add(0, allMedia);
         if (photoPositions.size > 0) {
             albums.add(1, allPhotos);
@@ -1007,7 +1177,7 @@ public final class PagedGalleryIndex {
             albums.add(photoPositions.size > 0 ? 2 : 1, allVideos);
         }
         photoAlbums.add(0, allPhotos);
-        return new PagedGalleryIndex(context, ids, dates, volumes, basePositionsByVolume, albums, photoAlbums, allMedia, allPhotos, allVideos);
+        return new PagedGalleryIndex(context, ids, dates, volumeTable, volumeIndices, basePositionsByVolume, albums, photoAlbums, allMedia, allPhotos, allVideos);
     }
 
     private static MediaController.PhotoEntry createPhotoEntry(int bucketId, int id, long date, String path, boolean video, int orientation, int duration, int width, int height, long size, String bucketName, String volume) {
@@ -1076,24 +1246,11 @@ public final class PagedGalleryIndex {
     /** Identity must not depend on whether a PhotoEntry page is currently cached. */
     public long getStableId(Album album, int position) {
         int recentCount = album.recentEntries.size();
-        String volume;
-        int id;
         if (position < recentCount) {
             MediaController.PhotoEntry entry = album.recentEntries.get(position);
-            volume = getVolumeFromUri(entry.mediaStoreUri);
-            id = entry.imageId;
-        } else {
-            int global = album.globalPosition(position - recentCount);
-            volume = volumes[global];
-            id = ids[global];
+            return computeStableId(getVolumeFromUri(entry.mediaStoreUri), entry.imageId);
         }
-        String key = mediaKey(volume, id);
-        long hash = 0xcbf29ce484222325L;
-        for (int i = 0; i < key.length(); i++) {
-            hash ^= key.charAt(i);
-            hash *= 0x100000001b3L;
-        }
-        return hash | Long.MIN_VALUE;
+        return stableIds[album.globalPosition(position - recentCount)];
     }
 
     public MediaController.PhotoEntry getCachedPhoto(Album album, int position) {
@@ -1162,6 +1319,46 @@ public final class PagedGalleryIndex {
         }
     }
 
+    static String buildPageSelection(int[] ids, String[] volumeTable, byte[] volumeIndices, int[] positions, boolean includeVolume, ArrayList<String> argList) {
+        StringBuilder selection = new StringBuilder();
+        if (!includeVolume) {
+            selection.append(MediaStore.Files.FileColumns._ID).append(" IN (");
+            for (int i = 0; i < positions.length; i++) {
+                if (i > 0) {
+                    selection.append(',');
+                }
+                selection.append('?');
+                argList.add(String.valueOf(ids[positions[i]]));
+            }
+            selection.append(')');
+            return selection.toString();
+        }
+        LinkedHashMap<String, ArrayList<Integer>> byVolume = new LinkedHashMap<>();
+        for (int global : positions) {
+            String volume = volumeTable[volumeIndices[global] & 0xFF];
+            byVolume.computeIfAbsent(volume, ignored -> new ArrayList<>()).add(ids[global]);
+        }
+        boolean firstGroup = true;
+        for (Map.Entry<String, ArrayList<Integer>> group : byVolume.entrySet()) {
+            if (!firstGroup) {
+                selection.append(" OR ");
+            }
+            firstGroup = false;
+            selection.append('(').append(MediaStore.Files.FileColumns._ID).append(" IN (");
+            ArrayList<Integer> groupIds = group.getValue();
+            for (int i = 0; i < groupIds.size(); i++) {
+                if (i > 0) {
+                    selection.append(',');
+                }
+                selection.append('?');
+                argList.add(String.valueOf(groupIds.get(i)));
+            }
+            selection.append(") AND ").append(MediaStore.MediaColumns.VOLUME_NAME).append(" = ?)");
+            argList.add(group.getKey());
+        }
+        return selection.toString();
+    }
+
     private void startPageRequest(Album album, int start, String key, Listener listener) {
         int baseSize = album.size() - album.recentEntries.size();
         if (closed || start < 0 || start >= baseSize) {
@@ -1172,26 +1369,13 @@ public final class PagedGalleryIndex {
         addPageListener(key, listener);
         int end = Math.min(baseSize, start + PAGE_SIZE);
         int[] positions = new int[end - start];
-        StringBuilder selection = new StringBuilder();
-        ArrayList<String> argList = new ArrayList<>(positions.length * (Build.VERSION.SDK_INT >= 29 ? 2 : 1));
         for (int i = 0; i < positions.length; i++) {
-            int global = album.globalPosition(start + i);
-            positions[i] = global;
-            if (i > 0) {
-                selection.append(" OR ");
-            }
-            if (Build.VERSION.SDK_INT >= 29) {
-                selection.append('(').append(MediaStore.Files.FileColumns._ID).append(" = ? AND ").append(MediaStore.MediaColumns.VOLUME_NAME).append(" = ?)");
-                argList.add(String.valueOf(ids[global]));
-                argList.add(volumes[global]);
-            } else {
-                selection.append(MediaStore.Files.FileColumns._ID).append(" = ?");
-                argList.add(String.valueOf(ids[global]));
-            }
+            positions[i] = album.globalPosition(start + i);
         }
+        ArrayList<String> argList = new ArrayList<>(positions.length + 2);
+        String selection = buildPageSelection(ids, volumeTable, volumeIndices, positions, Build.VERSION.SDK_INT >= 29, argList);
         String[] args = argList.toArray(new String[0]);
-        Thread thread = new Thread(() -> {
-            android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND);
+        galleryIndexQueue.postRunnable(() -> {
             HashMap<String, MediaController.PhotoEntry> loaded = new HashMap<>();
             boolean querySucceeded = false;
             Cursor cursor = null;
@@ -1211,7 +1395,7 @@ public final class PagedGalleryIndex {
                     pageColumns[columns.length] = MediaStore.MediaColumns.VOLUME_NAME;
                 }
                 cursor = context.getContentResolver().query(MediaStore.Files.getContentUri("external"), pageColumns,
-                        selection.toString(), args, null);
+                        selection, args, null);
                 querySucceeded = cursor != null;
                 while (cursor != null && cursor.moveToNext()) {
                     String path = cursor.getString(3);
@@ -1251,12 +1435,13 @@ public final class PagedGalleryIndex {
                     return;
                 }
                 for (int global : positions) {
-                    SparseIntArray active = basePositionsByVolume.get(volumes[global]);
+                    String volume = volumeAt(global);
+                    SparseIntArray active = basePositionsByVolume.get(volume);
                     if (active == null || active.get(ids[global], -1) != global) {
                         // A deletion/reinsertion may have happened after this page query.
                         continue;
                     }
-                    MediaController.PhotoEntry entry = loaded.get(mediaKey(volumes[global], ids[global]));
+                    MediaController.PhotoEntry entry = loaded.get(mediaKey(volume, ids[global]));
                     if (entry != null) {
                         cache.put(global, entry);
                     } else if (finalQuerySucceeded) {
@@ -1270,8 +1455,7 @@ public final class PagedGalleryIndex {
                 }
                 drainDeferredPages();
             });
-        }, "gallery-page");
-        thread.start();
+        });
     }
 
     private void addPageListener(String key, Listener listener) {
@@ -1287,6 +1471,10 @@ public final class PagedGalleryIndex {
     public void removePageListener(Listener listener) {
         for (ArrayList<Listener> listeners : pageListeners.values()) {
             listeners.remove(listener);
+        }
+        if (this == sharedIndex) {
+            activeListeners.remove(listener);
+            maybeUnregisterObserverIfIdle();
         }
     }
 

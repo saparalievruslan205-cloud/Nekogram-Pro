@@ -128,9 +128,11 @@ import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.channels.FileChannel;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Locale;
 import java.util.Timer;
 import java.util.TimerTask;
@@ -1112,7 +1114,7 @@ public class MediaController implements AudioManager.OnAudioFocusChangeListener,
     private static Runnable refreshGalleryRunnable;
     private static final Object galleryLoadLock = new Object();
     private static final ArrayList<Integer> pendingGalleryGuids = new ArrayList<>();
-    private static final int MAX_GALLERY_ENTRIES_PER_TYPE = 1000;
+    private static final DispatchQueue pickerCopyQueue = new DispatchQueue("pickerCopyQueue");
     private static boolean galleryLoadInProgress;
     private static boolean galleryReloadPending;
     public static AlbumEntry allMediaAlbumEntry;
@@ -1457,7 +1459,7 @@ public class MediaController implements AudioManager.OnAudioFocusChangeListener,
                     cursor.close();
                 }
             }
-            int expectedCount = Math.min(imageCount, MAX_GALLERY_ENTRIES_PER_TYPE) + Math.min(videoCount, MAX_GALLERY_ENTRIES_PER_TYPE);
+            int expectedCount = imageCount + videoCount;
             if (prevSize != expectedCount) {
                 if (refreshGalleryRunnable != null) {
                     AndroidUtilities.cancelRunOnUIThread(refreshGalleryRunnable);
@@ -1649,8 +1651,6 @@ public class MediaController implements AudioManager.OnAudioFocusChangeListener,
                 MediaStore.Images.ImageColumns.WIDTH,
                 MediaStore.Images.ImageColumns.HEIGHT
         };
-
-        PagedGalleryIndex.warmUp(ApplicationLoader.applicationContext);
     }
 
     @Override
@@ -7051,18 +7051,225 @@ public class MediaController implements AudioManager.OnAudioFocusChangeListener,
         return null;
     }
 
+    public static DispatchQueue getPickerCopyQueue() {
+        return pickerCopyQueue;
+    }
+
+    public static long getPickedFileSizeLimit(int account) {
+        boolean premium = account >= 0 && account < UserConfig.MAX_ACCOUNT_COUNT
+                && UserConfig.getInstance(account).isPremium();
+        return premium ? FileLoader.DEFAULT_MAX_FILE_SIZE_PREMIUM : FileLoader.DEFAULT_MAX_FILE_SIZE;
+    }
+
+    private static long queryUriSize(Uri uri) {
+        if (uri == null) {
+            return -1;
+        }
+        try (Cursor cursor = ApplicationLoader.applicationContext.getContentResolver().query(
+                uri, new String[]{OpenableColumns.SIZE}, null, null, null)) {
+            if (cursor != null && cursor.moveToFirst()) {
+                int idx = cursor.getColumnIndex(OpenableColumns.SIZE);
+                if (idx >= 0 && !cursor.isNull(idx)) {
+                    return cursor.getLong(idx);
+                }
+            }
+        } catch (Throwable ignore) {
+        }
+        return -1;
+    }
+
+    public static String resolvePickedUriExtension(Uri uri, String defaultExt) {
+        if (uri == null) {
+            return defaultExt;
+        }
+        String mimeType = null;
+        try {
+            mimeType = ApplicationLoader.applicationContext.getContentResolver().getType(uri);
+        } catch (Throwable ignore) {
+        }
+        String fileName = getFileName(uri);
+        boolean isVisualMimeType = mimeType != null && (mimeType.startsWith("image/") || mimeType.startsWith("video/"));
+        String extension = isVisualMimeType ? MimeTypeMap.getSingleton().getExtensionFromMimeType(mimeType) : null;
+        if (TextUtils.isEmpty(extension) && fileName != null) {
+            int dot = fileName.lastIndexOf('.');
+            if (dot >= 0 && dot + 1 < fileName.length()) {
+                extension = fileName.substring(dot + 1);
+            }
+        }
+        if (TextUtils.isEmpty(extension) && !TextUtils.isEmpty(mimeType)) {
+            extension = MimeTypeMap.getSingleton().getExtensionFromMimeType(mimeType);
+        }
+        return TextUtils.isEmpty(extension) ? defaultExt : extension;
+    }
+
+    public static final class PickedFile {
+        public final String path;
+        public final String mimeType;
+
+        public PickedFile(String path, String mimeType) {
+            this.path = path;
+            this.mimeType = mimeType;
+        }
+
+        public String resolveMimeType() {
+            if (!TextUtils.isEmpty(mimeType)) {
+                return mimeType;
+            }
+            if (TextUtils.isEmpty(path)) {
+                return null;
+            }
+            int dot = path.lastIndexOf('.');
+            if (dot >= 0 && dot + 1 < path.length()) {
+                String ext = path.substring(dot + 1).toLowerCase(Locale.US);
+                if (!TextUtils.isEmpty(ext)) {
+                    return MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext);
+                }
+            }
+            return null;
+        }
+
+        public boolean isVideo() {
+            String resolved = resolveMimeType();
+            return resolved != null && resolved.startsWith("video/");
+        }
+    }
+
+    public static void copyPickedUris(List<Uri> uris, int account,
+                                      Utilities.Callback2<Integer, Integer> onProgress,
+                                      Utilities.Callback<ArrayList<String>> onDone,
+                                      AtomicBoolean cancelled) {
+        copyPickedUris(uris, account, onProgress,
+                onDone != null ? (copied, skipped) -> onDone.run(copied) : null, cancelled);
+    }
+
+    public static void copyPickedUris(List<Uri> uris, int account,
+                                      Utilities.Callback2<Integer, Integer> onProgress,
+                                      Utilities.Callback2<ArrayList<String>, ArrayList<String>> onDone,
+                                      AtomicBoolean cancelled) {
+        copyPickedUrisWithMime(uris, account, onProgress, onDone != null ? (copiedFiles, skipped) -> {
+            ArrayList<String> copiedPaths = new ArrayList<>(copiedFiles.size());
+            for (PickedFile file : copiedFiles) {
+                if (file != null && !TextUtils.isEmpty(file.path)) {
+                    copiedPaths.add(file.path);
+                }
+            }
+            onDone.run(copiedPaths, skipped);
+        } : null, cancelled);
+    }
+
+    public static void copyPickedUrisWithMime(List<Uri> uris, int account,
+                                              Utilities.Callback2<Integer, Integer> onProgress,
+                                              Utilities.Callback2<ArrayList<PickedFile>, ArrayList<String>> onDone,
+                                              AtomicBoolean cancelled) {
+        final ArrayList<Uri> uriList = uris == null ? new ArrayList<>() : new ArrayList<>(uris);
+        final long sizeLimit = getPickedFileSizeLimit(account);
+        pickerCopyQueue.postRunnable(() -> {
+            ArrayList<PickedFile> copiedFiles = new ArrayList<>(uriList.size());
+            ArrayList<String> skippedOversized = new ArrayList<>();
+            int total = uriList.size();
+            for (int i = 0; i < total; i++) {
+                if (cancelled != null && cancelled.get()) {
+                    deletePickedFiles(copiedFiles);
+                    copiedFiles.clear();
+                    break;
+                }
+                Uri uri = uriList.get(i);
+                if (uri != null) {
+                    String mimeType = null;
+                    try {
+                        mimeType = ApplicationLoader.applicationContext.getContentResolver().getType(uri);
+                    } catch (Throwable ignore) {
+                    }
+                    String ext = resolvePickedUriExtension(uri, "bin");
+                    boolean[] oversized = new boolean[1];
+                    String path = copyFileToCache(uri, ext, sizeLimit, cancelled, oversized);
+                    if (cancelled != null && cancelled.get()) {
+                        if (path != null) {
+                            deletePickedCacheFile(path);
+                        }
+                        deletePickedFiles(copiedFiles);
+                        copiedFiles.clear();
+                        break;
+                    }
+                    if (!TextUtils.isEmpty(path)) {
+                        copiedFiles.add(new PickedFile(path, mimeType));
+                    } else if (oversized[0]) {
+                        String name = getFileName(uri);
+                        skippedOversized.add(TextUtils.isEmpty(name) ? uri.toString() : name);
+                    }
+                }
+                if (onProgress != null) {
+                    final int doneCount = i + 1;
+                    AndroidUtilities.runOnUIThread(() -> onProgress.run(doneCount, total));
+                }
+            }
+            if (onDone != null) {
+                AndroidUtilities.runOnUIThread(() -> onDone.run(copiedFiles, skippedOversized));
+            }
+        });
+    }
+
+    public static void deletePickedFiles(Collection<PickedFile> files) {
+        if (files == null || files.isEmpty()) {
+            return;
+        }
+        for (PickedFile file : files) {
+            if (file != null) {
+                deletePickedCacheFile(file.path);
+            }
+        }
+    }
+
+    public static void deletePickedCacheFile(String path) {
+        if (TextUtils.isEmpty(path)) {
+            return;
+        }
+        try {
+            File file = new File(path);
+            if (file.isFile()) {
+                file.delete();
+            }
+        } catch (Throwable ignore) {
+        }
+    }
+
+    public static void deletePickedCacheFiles(Collection<String> paths) {
+        if (paths == null || paths.isEmpty()) {
+            return;
+        }
+        for (String path : paths) {
+            deletePickedCacheFile(path);
+        }
+    }
+
     public static String copyFileToCache(Uri uri, String ext) {
-        return copyFileToCache(uri, ext, -1);
+        return copyFileToCache(uri, ext, -1, null, null);
+    }
+
+    public static String copyFileToCache(Uri uri, String ext, long sizeLimit) {
+        return copyFileToCache(uri, ext, sizeLimit, null, null);
     }
 
     @SuppressLint("DiscouragedPrivateApi")
-    public static String copyFileToCache(Uri uri, String ext, long sizeLimit) {
+    private static String copyFileToCache(Uri uri, String ext, long sizeLimit, AtomicBoolean cancelled, boolean[] oversizedOut) {
         InputStream inputStream = null;
         FileOutputStream output = null;
         long totalLen = 0;
         File f = null;
         boolean completed = false;
         try {
+            if (cancelled != null && cancelled.get()) {
+                return null;
+            }
+            if (sizeLimit > 0) {
+                long declaredSize = queryUriSize(uri);
+                if (declaredSize > sizeLimit) {
+                    if (oversizedOut != null && oversizedOut.length > 0) {
+                        oversizedOut[0] = true;
+                    }
+                    return null;
+                }
+            }
             String name = FileLoader.fixFileName(getFileName(uri));
             if (name == null) {
                 int id = SharedConfig.getLastLocalId();
@@ -7090,6 +7297,9 @@ public class MediaController implements AudioManager.OnAudioFocusChangeListener,
                 count++;
             } while (f.exists());
             inputStream = ApplicationLoader.applicationContext.getContentResolver().openInputStream(uri);
+            if (inputStream == null) {
+                return null;
+            }
             if (inputStream instanceof FileInputStream) {
                 FileInputStream fileInputStream = (FileInputStream) inputStream;
                 try {
@@ -7106,9 +7316,15 @@ public class MediaController implements AudioManager.OnAudioFocusChangeListener,
             byte[] buffer = new byte[1024 * 20];
             int len;
             while ((len = inputStream.read(buffer)) != -1) {
+                if (cancelled != null && cancelled.get()) {
+                    return null;
+                }
                 output.write(buffer, 0, len);
                 totalLen += len;
                 if (sizeLimit > 0 && totalLen > sizeLimit) {
+                    if (oversizedOut != null && oversizedOut.length > 0) {
+                        oversizedOut[0] = true;
+                    }
                     return null;
                 }
             }
@@ -7141,6 +7357,10 @@ public class MediaController implements AudioManager.OnAudioFocusChangeListener,
     public static void loadGalleryPhotosAlbums(final int guid) {
         synchronized (galleryLoadLock) {
             if (allMediaAlbumEntry != null) {
+                final ArrayList<AlbumEntry> cachedMedia = new ArrayList<>(allMediaAlbums);
+                final ArrayList<AlbumEntry> cachedPhotos = new ArrayList<>(allPhotoAlbums);
+                AndroidUtilities.runOnUIThread(() ->
+                        NotificationCenter.getGlobalInstance().postNotificationName(NotificationCenter.albumsDidLoad, guid, cachedMedia, cachedPhotos, null));
                 return;
             }
             if (!pendingGalleryGuids.contains(guid)) {
@@ -7232,14 +7452,13 @@ public class MediaController implements AudioManager.OnAudioFocusChangeListener,
             return;
         }
         if (entry.isVideo) {
-            addOrUpdateGalleryEntry(allMediaAlbums, allMediaAlbumEntry, entry.bucketId, entry.bucketName, entry, false, MAX_GALLERY_ENTRIES_PER_TYPE * 2);
+            addOrUpdateGalleryEntry(allMediaAlbums, allMediaAlbumEntry, entry.bucketId, entry.bucketName, entry, false, Integer.MAX_VALUE);
             if (allVideosAlbumEntry != null) {
                 insertGalleryEntry(allVideosAlbumEntry, entry);
-                trimGalleryEntry(allVideosAlbumEntry, MAX_GALLERY_ENTRIES_PER_TYPE);
             }
         } else {
-            addOrUpdateGalleryEntry(allMediaAlbums, allMediaAlbumEntry, entry.bucketId, entry.bucketName, entry, false, MAX_GALLERY_ENTRIES_PER_TYPE * 2);
-            addOrUpdateGalleryEntry(allPhotoAlbums, allPhotosAlbumEntry, entry.bucketId, entry.bucketName, entry, false, MAX_GALLERY_ENTRIES_PER_TYPE);
+            addOrUpdateGalleryEntry(allMediaAlbums, allMediaAlbumEntry, entry.bucketId, entry.bucketName, entry, false, Integer.MAX_VALUE);
+            addOrUpdateGalleryEntry(allPhotoAlbums, allPhotosAlbumEntry, entry.bucketId, entry.bucketName, entry, false, Integer.MAX_VALUE);
         }
         NotificationCenter.getGlobalInstance().postNotificationName(NotificationCenter.albumsDidLoad, 0, allMediaAlbums, allPhotoAlbums, null);
     }
@@ -7338,9 +7557,6 @@ public class MediaController implements AudioManager.OnAudioFocusChangeListener,
                             if (TextUtils.isEmpty(path)) {
                                 continue;
                             }
-                            if (allPhotosAlbum != null && allPhotosAlbum.photos.size() >= MAX_GALLERY_ENTRIES_PER_TYPE) {
-                                break;
-                            }
 
                             int imageId = cursor.getInt(imageIdColumn);
                             int bucketId = cursor.getInt(bucketIdColumn);
@@ -7429,9 +7645,6 @@ public class MediaController implements AudioManager.OnAudioFocusChangeListener,
                             String path = cursor.getString(dataColumn);
                             if (TextUtils.isEmpty(path)) {
                                 continue;
-                            }
-                            if (allVideosAlbum != null && allVideosAlbum.photos.size() >= MAX_GALLERY_ENTRIES_PER_TYPE) {
-                                break;
                             }
 
                             int imageId = cursor.getInt(imageIdColumn);

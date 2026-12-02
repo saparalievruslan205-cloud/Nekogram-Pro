@@ -570,6 +570,16 @@ public class FileLoader extends BaseController {
         cancelLoadFile(document, false);
     }
 
+    /** Отмена по действию пользователя: закрыл просмотрщик, нажал «отмена». Рвёт поток и ставит в чёрный список автозагрузки. */
+    public void cancelLoadFileByUser(TLRPC.Document document) {
+        if (document == null) {
+            return;
+        }
+        FileStreamLoadOperation.cancelStream(currentAccount, document.id);
+        getDownloadController().cancelDownloadFile(document);
+        cancelLoadFile(document);
+    }
+
     public void cancelLoadFile(TLRPC.Document document, boolean deleteFile) {
         cancelLoadFile(document, null, null, null, null, null, deleteFile);
     }
@@ -624,10 +634,8 @@ public class FileLoader extends BaseController {
         } else {
             fileName = name;
         }
-        if (document != null) {
+        if (document != null && BuildVars.LOGS_ENABLED) {
             FileLog.d("cancel load requested fileName=" + fileName + " account=" + currentAccount + " delete=" + deleteFile);
-            FileStreamLoadOperation.cancelStream(currentAccount, document.id);
-            getDownloadController().cancelDownloadFile(document);
         }
         LoadOperationUIObject uiObject = loadOperationPathsUI.remove(fileName);
         Runnable runnable = uiObject != null ? uiObject.loadInternalRunnable : null;

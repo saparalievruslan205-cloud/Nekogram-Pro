@@ -335,6 +335,7 @@ public class VideoPlayer implements Player.Listener, VideoListener, AnalyticsLis
     }
 
     public void preparePlayerLoop(Uri videoUri, String videoType, Uri audioUri, String audioType) {
+        released = false;
         currentDocument = null;
         videoByteOffset = 0;
         reprepareOnPlayPosition = C.TIME_UNSET;
@@ -412,6 +413,7 @@ public class VideoPlayer implements Player.Listener, VideoListener, AnalyticsLis
     }
 
     public void preparePlayer(Uri uri, String type, int priority, long videoByteOffset) {
+        released = false;
         streamDiagnosticStart = VideoStreamDiagnostics.now();
         streamDiagnosticFirstFrameReported = false;
         VideoStreamDiagnostics.event(this, "prepare");
@@ -440,6 +442,7 @@ public class VideoPlayer implements Player.Listener, VideoListener, AnalyticsLis
     }
 
     public void preparePlayer(ArrayList<Quality> qualities, Quality select) {
+        released = false;
         streamDiagnosticStart = VideoStreamDiagnostics.now();
         streamDiagnosticFirstFrameReported = false;
         VideoStreamDiagnostics.event(this, "prepare qualities");
@@ -1809,10 +1812,23 @@ public class VideoPlayer implements Player.Listener, VideoListener, AnalyticsLis
             if (released || player != failedPlayer) {
                 return;
             }
+            Throwable cause = error.getCause();
+            if (VideoPlaybackRecovery.isAv1DecoderError(cause)) {
+                FileLog.e(error);
+                FileLog.e("av1 codec failed, we think this codec is not supported");
+                MessagesController.getGlobalMainSettings().edit().putBoolean("unsupport_video/av01", true).commit();
+                if (cachedSupportedCodec != null) {
+                    cachedSupportedCodec.clear();
+                }
+                videoQualities = Quality.filterByCodec(videoQualities);
+                if (videoQualities != null && !videoQualities.isEmpty()) {
+                    preparePlayer(videoQualities, videoQualityToSelect);
+                    return;
+                }
+            }
             if (VideoPlaybackRecovery.isDecoderError(error) && retryWithSoftwareDecoder()) {
                 return;
             }
-            Throwable cause = error.getCause();
             if (!triedSurfaceReinit && cause instanceof SurfaceNotValidException) {
                 triedSurfaceReinit = true;
                 if (textureView != null && textureView.getParent() instanceof ViewGroup) {

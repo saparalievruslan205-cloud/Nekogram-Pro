@@ -3113,12 +3113,11 @@ public class ImageLoader {
     }
 
     public void trimMemory(int level) {
-        if (level == ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW
-                || level == ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL
+        if (level == ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL
                 || level >= ComponentCallbacks2.TRIM_MEMORY_MODERATE) {
             clearMemory();
-        } else if (level >= ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN) {
-            wallpaperMemCache.evictAll();
+        } else if (level == ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW
+                || level >= ComponentCallbacks2.TRIM_MEMORY_BACKGROUND) {
             lottieMemCache.evictAll();
             memCache.trimToSize(memCache.maxSize() / 2);
             smallImagesMemCache.trimToSize(smallImagesMemCache.maxSize() / 2);

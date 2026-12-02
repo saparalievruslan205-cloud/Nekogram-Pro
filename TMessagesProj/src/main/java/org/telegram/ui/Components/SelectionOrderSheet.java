@@ -298,15 +298,10 @@ public final class SelectionOrderSheet extends BottomSheet {
                 TLRPC.PhotoSize thumb = FileLoader.getClosestPhotoSizeWithSize(document.thumbs, dp(PREVIEW_SIZE), false, null, true);
                 if (thumb != null) {
                     imageView.setImage(ImageLocation.getForDocument(thumb, document), "96_96", Theme.chat_attachEmptyDrawable, message);
-                } else {
-                    File localFile = !TextUtils.isEmpty(message.messageOwner.attachPath)
-                            ? new File(message.messageOwner.attachPath) : null;
-                    if (localFile == null || !localFile.isFile()) {
-                        localFile = FileLoader.getInstance(message.currentAccount).getPathToAttach(document);
-                    }
-                    if (localFile.isFile()) {
-                        imageView.setImage(ImageLocation.getForPath(localFile.getAbsolutePath()), "96_96_firstframe", Theme.chat_attachEmptyDrawable, message);
-                    }
+                } else if (message.attachPathExists && !TextUtils.isEmpty(message.messageOwner.attachPath)) {
+                    imageView.setImage(ImageLocation.getForPath(message.messageOwner.attachPath), "96_96_firstframe", Theme.chat_attachEmptyDrawable, message);
+                } else if (message.mediaExists) {
+                    imageView.setImage(ImageLocation.getForDocument(document), "96_96_firstframe", Theme.chat_attachEmptyDrawable, message);
                 }
             }
         }

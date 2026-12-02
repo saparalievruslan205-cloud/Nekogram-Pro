@@ -18,6 +18,14 @@ public class ApplicationLoaderImpl extends ApplicationLoader {
     private final ProUpdateManager proUpdates = new ProUpdateManager();
 
     @Override
+    public void onCreate() {
+        super.onCreate();
+        if (isCustomUpdate()) {
+            Utilities.globalQueue.postRunnable(() -> ProUpdateDownloader.cleanupOldUpdates(this));
+        }
+    }
+
+    @Override
     protected String onGetApplicationId() {
         return BuildConfig.APPLICATION_ID;
     }

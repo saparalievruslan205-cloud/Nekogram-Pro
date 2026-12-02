@@ -22,12 +22,32 @@ public class ForwardItem {
     public static final int ID_FORWARD_NOQUOTE = -101;
     public static final int ID_FORWARD_NOCAPTION = -102;
 
-    private static final SharedPreferences preferences = ApplicationLoader.applicationContext != null
-            ? ApplicationLoader.applicationContext.getSharedPreferences("nekoforward", Context.MODE_PRIVATE)
-            : null;
-    public static int lastForwardOption = preferences != null
-            ? preferences.getInt("lastForwardOption", ForwardItem.ID_FORWARD)
-            : ForwardItem.ID_FORWARD;
+    private static volatile SharedPreferences preferences;
+    private static volatile boolean lastForwardOptionLoaded;
+    public static int lastForwardOption = ID_FORWARD;
+
+    private static SharedPreferences getPreferences() {
+        SharedPreferences prefs = preferences;
+        if (prefs == null) {
+            Context context = ApplicationLoader.applicationContext;
+            if (context != null) {
+                prefs = context.getSharedPreferences("nekoforward", Context.MODE_PRIVATE);
+                preferences = prefs;
+            }
+        }
+        return prefs;
+    }
+
+    private static int getSavedLastForwardOption() {
+        if (!lastForwardOptionLoaded) {
+            SharedPreferences prefs = getPreferences();
+            if (prefs != null) {
+                lastForwardOption = prefs.getInt("lastForwardOption", ID_FORWARD);
+                lastForwardOptionLoaded = true;
+            }
+        }
+        return lastForwardOption;
+    }
 
     static final int[] ITEM_IDS = new int[]{
             ID_FORWARD,
@@ -47,8 +67,10 @@ public class ForwardItem {
 
     public static void setLastForwardOption(int option) {
         lastForwardOption = option;
-        if (preferences != null) {
-            preferences.edit().putInt("lastForwardOption", lastForwardOption).apply();
+        lastForwardOptionLoaded = true;
+        SharedPreferences prefs = getPreferences();
+        if (prefs != null) {
+            prefs.edit().putInt("lastForwardOption", lastForwardOption).apply();
         }
     }
 
@@ -148,7 +170,7 @@ public class ForwardItem {
     }
 
     public static int getLastForwardOption(boolean hasCaption) {
-        return resolveForwardOption(ForwardItem.lastForwardOption, NekoConfig.showNoQuoteForward, hasCaption);
+        return resolveForwardOption(getSavedLastForwardOption(), NekoConfig.showNoQuoteForward, hasCaption);
     }
 
     static int resolveForwardOption(int lastOption, boolean showNoQuoteForward, boolean hasCaption) {

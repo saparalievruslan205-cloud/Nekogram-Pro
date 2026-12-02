@@ -31,13 +31,19 @@ android {
         noCompress += "pack"
     }
 
+    def releaseStoreFile = localProperties.getProperty("storeFile")?.trim()
+    def releaseStorePassword = localProperties.getProperty("storePassword")?.trim()
+    def releaseKeyAlias = localProperties.getProperty("keyAlias")?.trim()
+    def releaseKeyPassword = localProperties.getProperty("keyPassword")?.trim()
+    def hasReleaseSigning = releaseStoreFile && releaseStorePassword && releaseKeyAlias && releaseKeyPassword && file(releaseStoreFile).isFile()
+
     signingConfigs {
-        if (localProperties.getProperty("storeFile") != null) {
+        if (hasReleaseSigning) {
             sign {
-                storeFile file(localProperties.getProperty("storeFile"))
-                storePassword localProperties.getProperty("storePassword")
-                keyAlias localProperties.getProperty("keyAlias")
-                keyPassword localProperties.getProperty("keyPassword")
+                storeFile file(releaseStoreFile)
+                storePassword releaseStorePassword
+                keyAlias releaseKeyAlias
+                keyPassword releaseKeyPassword
             }
         }
     }
@@ -53,10 +59,8 @@ android {
             minifyEnabled true
             shrinkResources true
             proguardFiles '../TMessagesProj/proguard-rules.pro'
-            if (localProperties.getProperty("storeFile") != null) {
-                signingConfig signingConfigs.sign
-            }
-            applicationIdSuffix ".beta"
+            signingConfig signingConfigs.debug
+            applicationIdSuffix ".beta.debug"
         }
 
         release {
@@ -64,13 +68,28 @@ android {
             shrinkResources true
             vcsInfo.include false
             applicationIdSuffix ".beta"
-            if (localProperties.getProperty("storeFile") != null) {
+            if (hasReleaseSigning) {
                 signingConfig signingConfigs.sign
-            } else {
-                signingConfig signingConfigs.debug
             }
             proguardFiles '../TMessagesProj/proguard-rules.pro'
             ndk.debugSymbolLevel 'FULL'
+        }
+    }
+
+    gradle.taskGraph.whenReady { taskGraph ->
+        def buildingRelease = taskGraph.allTasks.any { task ->
+            task.project == project && task.name.toLowerCase(Locale.ROOT).contains("release")
+        }
+        if (buildingRelease && !hasReleaseSigning) {
+            throw new GradleException("Release keystore missing: configure storeFile, storePassword, keyAlias, and keyPassword in local.properties")
+        }
+    }
+
+    tasks.matching { it.name == "processDebugGoogleServices" }.configureEach {
+        def googleServicesFile = file("google-services.json")
+        def debugAppId = "${APP_PACKAGE}.beta.debug"
+        if (!googleServicesFile.isFile() || !googleServicesFile.getText("UTF-8").contains("\"${debugAppId}\"")) {
+            enabled = false
         }
     }
 

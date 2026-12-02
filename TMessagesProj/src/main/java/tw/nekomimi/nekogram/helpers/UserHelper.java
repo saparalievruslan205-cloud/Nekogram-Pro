@@ -2,20 +2,24 @@ package tw.nekomimi.nekogram.helpers;
 
 import android.app.Activity;
 import android.os.Bundle;
+import android.widget.Toast;
 
+import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.BaseController;
 import org.telegram.messenger.ChatObject;
+import org.telegram.messenger.LocaleController;
+import org.telegram.messenger.R;
 import org.telegram.messenger.UserConfig;
 import org.telegram.messenger.browser.Browser;
 import org.telegram.tgnet.TLRPC;
-import org.telegram.tgnet.Vector;
 import org.telegram.ui.ActionBar.AlertDialog;
 import org.telegram.ui.ActionBar.BaseFragment;
 import org.telegram.ui.ChatActivity;
+import org.telegram.ui.Components.Bulletin;
+import org.telegram.ui.Components.BulletinFactory;
 import org.telegram.ui.ProfileActivity;
 import org.telegram.ui.TopicsFragment;
 
-import java.util.ArrayList;
 import java.util.Locale;
 import java.util.function.Consumer;
 
@@ -45,7 +49,9 @@ public class UserHelper extends BaseController {
             return;
         }
         AlertDialog progressDialog = progress != null ? null : new AlertDialog(activity, AlertDialog.ALERT_TYPE_SPINNER);
+        boolean[] completed = {false};
         searchPeer(dialogId, peer -> {
+            completed[0] = true;
             if (progress != null) {
                 progress.end();
             }
@@ -55,7 +61,11 @@ public class UserHelper extends BaseController {
                 } catch (Exception ignored) {
                 }
             }
-            if (peer == null || callback == null) {
+            if (peer == null) {
+                showNotFoundNotice(activity, dialogId < 0);
+                return;
+            }
+            if (callback == null) {
                 return;
             }
             Bundle args = new Bundle();
@@ -67,14 +77,45 @@ public class UserHelper extends BaseController {
                 callback.accept(ChatObject.isForum(chat) ? new TopicsFragment(args) : new ChatActivity(args));
             }
         });
-        if (progress != null) {
-            progress.init();
-        } else {
-            try {
-                progressDialog.showDelayed(300);
-            } catch (Exception ignored) {
+        if (!completed[0]) {
+            if (progress != null) {
+                progress.init();
+            } else {
+                try {
+                    progressDialog.showDelayed(300);
+                } catch (Exception ignored) {
+                }
             }
         }
+    }
+
+    private static void showNotFoundNotice(Activity activity, boolean isChat) {
+        String message = getNotFoundMessage(isChat, LocaleController.getInstance().getCurrentLocale());
+        AndroidUtilities.runOnUIThread(() -> {
+            if (activity.isFinishing() || activity.isDestroyed()) {
+                return;
+            }
+            try {
+                Bulletin bulletin = BulletinFactory.global().createSimpleBulletin(R.raw.error, message);
+                if (bulletin != null) {
+                    bulletin.show();
+                    return;
+                }
+            } catch (Exception ignored) {
+            }
+            try {
+                Toast.makeText(activity, message, Toast.LENGTH_SHORT).show();
+            } catch (Exception ignored) {
+            }
+        });
+    }
+
+    static String getNotFoundMessage(boolean isChat, Locale locale) {
+        boolean isRussian = locale != null && "ru".equalsIgnoreCase(locale.getLanguage());
+        if (isChat) {
+            return isRussian ? "Чат не найден в кэше" : "Chat not found in cache";
+        }
+        return isRussian ? "Пользователь не найден в кэше" : "User not found in cache";
     }
 
     public void searchPeer(long dialogId, Consumer<Object> callback) {

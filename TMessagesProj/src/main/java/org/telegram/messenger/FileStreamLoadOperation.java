@@ -103,7 +103,11 @@ public class FileStreamLoadOperation implements DataSource, FileLoadOperationStr
         uri = dataSpec.uri;
         transferInitializing(dataSpec);
         currentAccount = Utilities.parseInt(uri.getQueryParameter("account"));
-        parentObject = FileLoader.getInstance(currentAccount).getParentObject(Utilities.parseInt(uri.getQueryParameter("rid")));
+        int rid = Utilities.parseInt(uri.getQueryParameter("rid"));
+        parentObject = FileLoader.getInstance(currentAccount).getParentObject(rid);
+        if (rid != 0 && parentObject == null && BuildVars.LOGS_ENABLED) {
+            FileLog.w("FileStreamLoadOperation parentObject missing for rid=" + rid + " account=" + currentAccount);
+        }
         document = new TLRPC.TL_document();
         document.access_hash = Utilities.parseLong(uri.getQueryParameter("hash"));
         document.id = Utilities.parseLong(uri.getQueryParameter("id"));
@@ -192,8 +196,12 @@ public class FileStreamLoadOperation implements DataSource, FileLoadOperationStr
                 }
             }
         }
-        FileLog.e("FileStreamLoadOperation " + document.id + " open operation=" + loadOperation + " currentFile=" + currentFile + " file=" + file + " bytesRemaining=" + bytesRemaining + " me=" + this);
-        FileLog.e("FileStreamLoadOperation " + document.id + " " + MessageObject.getVideoWidth(document) + "x" + MessageObject.getVideoWidth(document) + " mime_type="+document.mime_type+" codec="+MessageObject.getVideoCodec(document)+" size="+ document.size);
+        if (BuildVars.LOGS_ENABLED) {
+            FileLog.d("FileStreamLoadOperation " + document.id + " open operation=" + loadOperation + " currentFile=" + currentFile + " file=" + file + " bytesRemaining=" + bytesRemaining + " me=" + this);
+        }
+        if (BuildVars.LOGS_ENABLED) {
+            FileLog.d("FileStreamLoadOperation " + document.id + " " + MessageObject.getVideoWidth(document) + "x" + MessageObject.getVideoWidth(document) + " mime_type="+document.mime_type+" codec="+MessageObject.getVideoCodec(document)+" size="+ document.size);
+        }
         return bytesRemaining;
     }
 

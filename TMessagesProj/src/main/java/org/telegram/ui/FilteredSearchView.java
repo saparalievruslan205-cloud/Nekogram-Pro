@@ -1163,6 +1163,7 @@ public class FilteredSearchView extends FrameLayout implements Theme.Colorable, 
                 } else if (!cell.isLoading()) {
                     MessageObject messageObject = cell.getMessage();
                     messageObject.putInDownloadsStore = true;
+                    AccountInstance.getInstance(UserConfig.selectedAccount).getDownloadController().allowManualDownload(document);
                     AccountInstance.getInstance(UserConfig.selectedAccount).getFileLoader().loadFile(document, messageObject, FileLoader.PRIORITY_LOW, 0);
                     cell.updateFileExistIcon(true);
                 } else {

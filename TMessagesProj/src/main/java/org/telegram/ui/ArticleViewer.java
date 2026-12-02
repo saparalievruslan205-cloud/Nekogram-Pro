@@ -8201,6 +8201,7 @@ public class ArticleViewer extends IArticleViewer implements NotificationCenter.
                     TLRPC.PhotoSize thumb = FileLoader.getClosestPhotoSizeWithSize(currentDocument.thumbs, 40);
                     imageView.setImage(ImageLocation.getForDocument(currentDocument), null, ImageLocation.getForDocument(thumb, currentDocument), "80_80_b", currentDocument.size, null, adapter.currentPage, 1);
                 } else {
+                    DownloadController.getInstance(currentAccount).allowManualDownload(currentDocument);
                     FileLoader.getInstance(currentAccount).loadFile(currentDocument, adapter.currentPage, FileLoader.PRIORITY_NORMAL, 1);
                 }
                 buttonState = 1;
@@ -8211,7 +8212,7 @@ public class ArticleViewer extends IArticleViewer implements NotificationCenter.
                 if (isGif) {
                     imageView.cancelLoadImage();
                 } else {
-                    FileLoader.getInstance(currentAccount).cancelLoadFile(currentDocument);
+                    FileLoader.getInstance(currentAccount).cancelLoadFileByUser(currentDocument);
                 }
                 buttonState = 0;
                 radialProgress.setIcon(getIconForCurrentState(), false, animated);

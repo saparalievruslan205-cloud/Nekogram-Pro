@@ -1333,7 +1333,28 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
     private long mediaSizeBadgeLoadedSize;
     private long mediaSizeBadgeTotalSize;
     private boolean mediaSizeBadgeDownloading;
+    private int mediaSizeBadgeSizeLookupToken;
     private final RectF mediaSizeBadgeRect = new RectF();
+    private final Paint.FontMetrics mediaSizeBadgeFontMetrics = new Paint.FontMetrics();
+    private String mediaSizeBadgeCachedRawText;
+    private long mediaSizeBadgeCachedTotalSize = -1;
+    private long mediaSizeBadgeCachedLoadedSize = -1;
+    private boolean mediaSizeBadgeCachedDownloading;
+    private int mediaSizeBadgeCachedDurationSec = -1;
+    private boolean mediaSizeBadgeCachedNativeDurationDrawn;
+    private String mediaSizeBadgeLayoutText;
+    private float mediaSizeBadgeLayoutImageWidth = -1;
+    private float mediaSizeBadgeLayoutImageHeight = -1;
+    private float mediaSizeBadgeLayoutAvailableHeight = -1;
+    private CharSequence mediaSizeBadgeFirstLine;
+    private CharSequence mediaSizeBadgeSecondLine;
+    private float mediaSizeBadgeTextSize;
+    private float mediaSizeBadgeTextWidth;
+    private float mediaSizeBadgeHeight;
+    private float mediaSizeBadgeHorizontalInset;
+    private float mediaSizeBadgeVerticalInset;
+    private float mediaSizeBadgePaddingX;
+    private float mediaSizeBadgeAscentDescentHalf;
     private boolean nativeMediaSizeBadgeDrawn;
     private boolean nativeMediaDurationDrawn;
     private float nativeMediaInfoBottom;
@@ -6541,6 +6562,8 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
             mediaSizeBadgeLoadedSize = 0;
             mediaSizeBadgeTotalSize = 0;
             mediaSizeBadgeDownloading = false;
+            mediaSizeBadgeSizeLookupToken++;
+            invalidateMediaSizeBadgeCache();
             gallerySaveProgressVisible = false;
             if (scheduledInvalidate) {
                 AndroidUtilities.cancelRunOnUIThread(invalidateRunnable);
@@ -10533,6 +10556,7 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
         }
         updateWaveform();
         updateButtonState(false, !messageIdChanged && !messageObject.cancelEditing, true);
+        prepareMediaSizeBadgeSize();
 
         if (!currentMessageObject.loadingCancelled && buttonState == 2 && documentAttachType == DOCUMENT_ATTACH_TYPE_AUDIO && DownloadController.getInstance(currentAccount).canDownloadMedia(messageObject)) {
             FileLoader.getInstance(currentAccount).loadFile(documentAttach, currentMessageObject, FileLoader.PRIORITY_NORMAL, currentMessageObject.shouldEncryptPhotoOrVideo() ? 2 : 0);
@@ -15092,7 +15116,7 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
             miniButtonState = 0;
             currentMessageObject.loadingCancelled = true;
             currentMessageObject.putInDownloadsStore = false;
-            FileLoader.getInstance(currentAccount).cancelLoadFile(documentAttach);
+            FileLoader.getInstance(currentAccount).cancelLoadFileByUser(documentAttach);
             radialProgress.setMiniIcon(getMiniIconForCurrentState(), false, true);
             invalidate();
         }
@@ -15220,7 +15244,7 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
                         documentAttachType == DOCUMENT_ATTACH_TYPE_DOCUMENT ||
                         documentAttachType == DOCUMENT_ATTACH_TYPE_WALLPAPER
                     ) {
-                        FileLoader.getInstance(currentAccount).cancelLoadFile(documentAttach);
+                        FileLoader.getInstance(currentAccount).cancelLoadFileByUser(documentAttach);
                     } else if (
                         currentMessageObject.type == MessageObject.TYPE_TEXT ||
                         currentMessageObject.type == MessageObject.TYPE_PHOTO ||
@@ -15231,7 +15255,7 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
                         ImageLoader.getInstance().cancelForceLoadingForImageReceiver(photoImage);
                         photoImage.cancelLoadImage();
                     } else if (currentMessageObject.type == MessageObject.TYPE_FILE) {
-                        FileLoader.getInstance(currentAccount).cancelLoadFile(currentMessageObject.getDocument());
+                        FileLoader.getInstance(currentAccount).cancelLoadFileByUser(currentMessageObject.getDocument());
                     }
                     buttonState = 0;
                     if (video) {
@@ -15247,6 +15271,9 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
                 delegate.didPressImage(this, 0, 0, false);
             } else if (documentAttachType == DOCUMENT_ATTACH_TYPE_ROUND && currentMessageObject != null && currentMessageObject.isVoiceTranscriptionOpen()) {
                 if (miniButtonState == 0) {
+                    if (documentAttach != null) {
+                        DownloadController.getInstance(currentAccount).allowManualDownload(documentAttach);
+                    }
                     FileLoader.getInstance(currentAccount).loadFile(documentAttach, currentMessageObject, FileLoader.PRIORITY_NORMAL_UP, 0);
                     currentMessageObject.loadingCancelled = false;
                 }
@@ -15267,6 +15294,9 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
                 }
             } else if (documentAttachType == DOCUMENT_ATTACH_TYPE_AUDIO || documentAttachType == DOCUMENT_ATTACH_TYPE_MUSIC) {
                 radialProgress.setProgress(0, false);
+                if (documentAttach != null) {
+                    DownloadController.getInstance(currentAccount).allowManualDownload(documentAttach);
+                }
                 FileLoader.getInstance(currentAccount).loadFile(documentAttach, currentMessageObject, FileLoader.PRIORITY_NORMAL_UP, 0);
                 currentMessageObject.loadingCancelled = false;
                 buttonState = 4;
@@ -15305,7 +15335,7 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
                 } else {
                     currentMessageObject.loadingCancelled = true;
                     currentMessageObject.putInDownloadsStore = false;
-                    FileLoader.getInstance(currentAccount).cancelLoadFile(documentAttach);
+                    FileLoader.getInstance(currentAccount).cancelLoadFileByUser(documentAttach);
                     buttonState = 2;
                     radialProgress.setIcon(getIconForCurrentState(), false, animated);
                     invalidate();
@@ -15318,6 +15348,7 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
     public void onFailedDownload(String fileName, boolean canceled) {
         mediaSizeBadgeDownloading = false;
         mediaSizeBadgeLoadedSize = 0;
+        invalidateMediaSizeBadgeCache();
         updateButtonState(true, documentAttachType == DOCUMENT_ATTACH_TYPE_AUDIO || documentAttachType == DOCUMENT_ATTACH_TYPE_MUSIC, false);
         invalidate();
     }
@@ -15329,6 +15360,7 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
             if (mediaSizeBadgeTotalSize > 0) {
                 mediaSizeBadgeLoadedSize = mediaSizeBadgeTotalSize;
             }
+            invalidateMediaSizeBadgeCache();
         }
         if (documentAttachType == DOCUMENT_ATTACH_TYPE_STICKER && currentMessageObject.isDice()) {
             DownloadController.getInstance(currentAccount).removeLoadingFileObserver(this);
@@ -15504,10 +15536,13 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
     @Override
     public void onProgressDownload(String fileName, long downloadedSize, long totalSize) {
         if (isMediaSizeBadgeSupported()) {
-            mediaSizeBadgeDownloading = true;
-            mediaSizeBadgeLoadedSize = Math.max(0, downloadedSize);
-            if (totalSize > 0) {
-                mediaSizeBadgeTotalSize = totalSize;
+            long newLoaded = Math.max(0, downloadedSize);
+            long newTotal = totalSize > 0 ? totalSize : mediaSizeBadgeTotalSize;
+            if (!mediaSizeBadgeDownloading || mediaSizeBadgeLoadedSize != newLoaded || mediaSizeBadgeTotalSize != newTotal) {
+                mediaSizeBadgeDownloading = true;
+                mediaSizeBadgeLoadedSize = newLoaded;
+                mediaSizeBadgeTotalSize = newTotal;
+                invalidateMediaSizeBadgeCache();
             }
         }
         float progress = totalSize == 0 ? 0 : Math.min(1f, downloadedSize / (float) totalSize);
@@ -24307,10 +24342,20 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
         return drawDocTitleLayout && loadingProgressAlpha > 0 && controlsAlpha > 0;
     }
 
-    private long getMediaSizeBadgeTotalSize() {
-        if (mediaSizeBadgeTotalSize > 0) {
-            return mediaSizeBadgeTotalSize;
-        }
+    private void invalidateMediaSizeBadgeCache() {
+        mediaSizeBadgeCachedRawText = null;
+        mediaSizeBadgeCachedTotalSize = -1;
+        mediaSizeBadgeCachedLoadedSize = -1;
+        mediaSizeBadgeCachedDurationSec = -1;
+        mediaSizeBadgeLayoutText = null;
+        mediaSizeBadgeLayoutImageWidth = -1;
+        mediaSizeBadgeLayoutImageHeight = -1;
+        mediaSizeBadgeLayoutAvailableHeight = -1;
+        mediaSizeBadgeFirstLine = null;
+        mediaSizeBadgeSecondLine = null;
+    }
+
+    private long resolveMediaSizeBadgeTotalSizeInMemory() {
         if (currentMessageObject == null) {
             return 0;
         }
@@ -24338,34 +24383,75 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
                 return size;
             }
         }
-
-        try {
-            TLObject attach = MessageObject.isVideoDocument(document) || MessageObject.isGifDocument(document)
-                    ? document : currentPhotoObject;
-            if (attach != null) {
-                File file = FileLoader.getInstance(currentAccount).getPathToAttach(attach);
-                if (file.isFile()) {
-                    long fileSize = file.length();
-                    if (fileSize > 0) {
-                        return fileSize;
-                    }
-                }
-            }
-        } catch (Exception ignore) {
-        }
         return 0;
     }
 
-    @Nullable
-    private String getMediaSizeBadgeDurationText() {
+    private void prepareMediaSizeBadgeSize() {
+        mediaSizeBadgeSizeLookupToken++;
+        if (!isMediaSizeBadgeSupported()) {
+            return;
+        }
+        long size = resolveMediaSizeBadgeTotalSizeInMemory();
+        if (size > 0) {
+            mediaSizeBadgeTotalSize = size;
+            return;
+        }
+        if (currentMessageObject == null) {
+            return;
+        }
+        final TLRPC.Document document = currentMessageObject.getDocument();
+        final TLObject attach = MessageObject.isVideoDocument(document) || MessageObject.isGifDocument(document)
+                ? document : currentPhotoObject;
+        if (attach == null) {
+            return;
+        }
+        final int token = mediaSizeBadgeSizeLookupToken;
+        final int account = currentAccount;
+        Utilities.globalQueue.postRunnable(() -> {
+            long fileSize = 0;
+            try {
+                File file = FileLoader.getInstance(account).getPathToAttach(attach);
+                if (file.isFile()) {
+                    fileSize = file.length();
+                }
+            } catch (Exception ignore) {
+            }
+            if (fileSize > 0) {
+                final long resolvedSize = fileSize;
+                AndroidUtilities.runOnUIThread(() -> {
+                    if (mediaSizeBadgeSizeLookupToken != token || currentMessageObject == null) {
+                        return;
+                    }
+                    if (mediaSizeBadgeTotalSize <= 0) {
+                        mediaSizeBadgeTotalSize = resolvedSize;
+                        invalidateMediaSizeBadgeCache();
+                        invalidate();
+                    }
+                });
+            }
+        });
+    }
+
+    private long getMediaSizeBadgeTotalSize() {
+        if (mediaSizeBadgeTotalSize > 0) {
+            return mediaSizeBadgeTotalSize;
+        }
+        long size = resolveMediaSizeBadgeTotalSizeInMemory();
+        if (size > 0) {
+            mediaSizeBadgeTotalSize = size;
+        }
+        return size;
+    }
+
+    private int getMediaSizeBadgeDurationSeconds() {
         if (currentMessageObject == null || currentMessageObject.needDrawBluredPreview()) {
-            return null;
+            return -1;
         }
         TLRPC.Document document = currentMessageObject.getDocument();
         boolean isGif = MessageObject.isGifDocument(document, currentMessageObject.hasValidGroupId());
         boolean isVideo = MessageObject.isVideoDocument(document);
         if (!MediaSizeBadgePolicy.shouldIncludeVideoDuration(isVideo, isGif, nativeMediaDurationDrawn)) {
-            return null;
+            return -1;
         }
         double duration = currentMessageObject.getDuration();
         if (duration <= 0) {
@@ -24374,10 +24460,7 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
                 duration = animation.getDurationMs() / 1000.0;
             }
         }
-        if (duration <= 0) {
-            return null;
-        }
-        return AndroidUtilities.formatShortDuration((int) duration);
+        return duration > 0 ? (int) duration : -1;
     }
 
     private void drawMediaSizeBadge(Canvas canvas) {
@@ -24393,76 +24476,115 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
         if (mediaSizeBadgeDownloading && totalSize > 0) {
             loadedSize = Math.min(Math.max(0, loadedSize), totalSize);
         }
-        if (mediaSizeBadgeDownloading && loadedSize > 0) {
-            String progress = totalSize > 0
-                    ? String.format(Locale.US, "%s / %s · %d%%", AndroidUtilities.formatFileSize(loadedSize), AndroidUtilities.formatFileSize(totalSize), (int) Math.min(100, loadedSize * 100.0 / totalSize))
-                    : AndroidUtilities.formatFileSize(loadedSize);
-            drawMediaSizeBadgeText(canvas, progress);
-        } else {
-            String sizeText = totalSize > 0 ? AndroidUtilities.formatFileSize(totalSize) : null;
-            String badgeText = MediaSizeBadgePolicy.formatBadgeText(getMediaSizeBadgeDurationText(), sizeText);
-            if (badgeText != null) {
-                drawMediaSizeBadgeText(canvas, badgeText);
+        int durationSec = (mediaSizeBadgeDownloading && loadedSize > 0) ? -1 : getMediaSizeBadgeDurationSeconds();
+        if (mediaSizeBadgeCachedTotalSize != totalSize
+                || mediaSizeBadgeCachedLoadedSize != loadedSize
+                || mediaSizeBadgeCachedDownloading != mediaSizeBadgeDownloading
+                || mediaSizeBadgeCachedDurationSec != durationSec
+                || mediaSizeBadgeCachedNativeDurationDrawn != nativeMediaDurationDrawn) {
+            mediaSizeBadgeCachedTotalSize = totalSize;
+            mediaSizeBadgeCachedLoadedSize = loadedSize;
+            mediaSizeBadgeCachedDownloading = mediaSizeBadgeDownloading;
+            mediaSizeBadgeCachedDurationSec = durationSec;
+            mediaSizeBadgeCachedNativeDurationDrawn = nativeMediaDurationDrawn;
+            if (mediaSizeBadgeDownloading && loadedSize > 0) {
+                mediaSizeBadgeCachedRawText = totalSize > 0
+                        ? String.format(Locale.US, "%s / %s · %d%%", AndroidUtilities.formatFileSize(loadedSize), AndroidUtilities.formatFileSize(totalSize), (int) Math.min(100, loadedSize * 100.0 / totalSize))
+                        : AndroidUtilities.formatFileSize(loadedSize);
+            } else {
+                String sizeText = totalSize > 0 ? AndroidUtilities.formatFileSize(totalSize) : null;
+                String durationText = durationSec > 0 ? AndroidUtilities.formatShortDuration(durationSec) : null;
+                mediaSizeBadgeCachedRawText = MediaSizeBadgePolicy.formatBadgeText(durationText, sizeText);
             }
+        }
+        if (mediaSizeBadgeCachedRawText != null) {
+            drawMediaSizeBadgeText(canvas, mediaSizeBadgeCachedRawText);
         }
     }
 
     private void drawMediaSizeBadgeText(Canvas canvas, String text) {
-        mediaSizeBadgeTextPaint.setColor(Color.WHITE);
         float imageWidth = photoImage.getImageWidth();
         float imageHeight = photoImage.getImageHeight();
         float horizontalInset = Math.min(dp(6), imageWidth * 0.05f);
         float verticalInset = Math.min(dp(6), imageHeight * 0.08f);
-        float height = Math.min(dp(20), imageHeight - verticalInset * 2);
-        mediaSizeBadgeTextPaint.setTextSize(Math.min(dp(10), height * 0.52f));
-        mediaSizeBadgeTextPaint.setFakeBoldText(false);
-        float paddingX = Math.min(dp(6), Math.max(dp(2), imageWidth * 0.04f));
-        float availableTextWidth = Math.max(1, imageWidth - horizontalInset * 2 - paddingX * 2);
         float preferredTop = Math.max(photoImage.getImageY() + verticalInset, nativeMediaInfoBottom + dp(4));
         float availableHeight = photoImage.getImageY2() - verticalInset - preferredTop;
-        String[] twoLines = MediaSizeBadgePolicy.splitTwoLineBadgeText(text);
         float lineHeight = dp(12);
-        float twoLineHeight = dp(32);
-        boolean wrapTwoLines = twoLines != null && MediaSizeBadgePolicy.getProgressLineCount(
-                mediaSizeBadgeTextPaint.measureText(text), availableTextWidth, twoLineHeight, availableHeight) == 2;
-        CharSequence firstLine = text;
-        CharSequence secondLine = null;
-        if (wrapTwoLines) {
-            height = twoLineHeight;
-            firstLine = twoLines[0];
-            secondLine = twoLines[1];
-            float widestLine = Math.max(mediaSizeBadgeTextPaint.measureText(firstLine, 0, firstLine.length()),
-                    mediaSizeBadgeTextPaint.measureText(secondLine, 0, secondLine.length()));
-            if (widestLine > availableTextWidth) {
-                mediaSizeBadgeTextPaint.setTextSize(Math.max(dp(8),
-                        mediaSizeBadgeTextPaint.getTextSize() * availableTextWidth / widestLine));
+
+        if (!text.equals(mediaSizeBadgeLayoutText)
+                || imageWidth != mediaSizeBadgeLayoutImageWidth
+                || imageHeight != mediaSizeBadgeLayoutImageHeight
+                || availableHeight != mediaSizeBadgeLayoutAvailableHeight) {
+            float height = Math.min(dp(20), imageHeight - verticalInset * 2);
+            float textSize = Math.min(dp(10), height * 0.52f);
+            mediaSizeBadgeTextPaint.setTextSize(textSize);
+            mediaSizeBadgeTextPaint.setFakeBoldText(false);
+            float paddingX = Math.min(dp(6), Math.max(dp(2), imageWidth * 0.04f));
+            float availableTextWidth = Math.max(1, imageWidth - horizontalInset * 2 - paddingX * 2);
+            String[] twoLines = MediaSizeBadgePolicy.splitTwoLineBadgeText(text);
+            float twoLineHeight = dp(32);
+            boolean wrapTwoLines = twoLines != null && MediaSizeBadgePolicy.getProgressLineCount(
+                    mediaSizeBadgeTextPaint.measureText(text), availableTextWidth, twoLineHeight, availableHeight) == 2;
+            CharSequence firstLine = text;
+            CharSequence secondLine = null;
+            if (wrapTwoLines) {
+                height = twoLineHeight;
+                firstLine = twoLines[0];
+                secondLine = twoLines[1];
+                float widestLine = Math.max(mediaSizeBadgeTextPaint.measureText(firstLine, 0, firstLine.length()),
+                        mediaSizeBadgeTextPaint.measureText(secondLine, 0, secondLine.length()));
+                if (widestLine > availableTextWidth) {
+                    textSize = Math.max(dp(8), textSize * availableTextWidth / widestLine);
+                    mediaSizeBadgeTextPaint.setTextSize(textSize);
+                }
+                secondLine = TextUtils.ellipsize(secondLine, mediaSizeBadgeTextPaint, availableTextWidth, TextUtils.TruncateAt.END);
             }
-            secondLine = TextUtils.ellipsize(secondLine, mediaSizeBadgeTextPaint, availableTextWidth, TextUtils.TruncateAt.END);
+            firstLine = TextUtils.ellipsize(firstLine, mediaSizeBadgeTextPaint, availableTextWidth, TextUtils.TruncateAt.END);
+            float textWidth = mediaSizeBadgeTextPaint.measureText(firstLine, 0, firstLine.length());
+            if (secondLine != null) {
+                textWidth = Math.max(textWidth, mediaSizeBadgeTextPaint.measureText(secondLine, 0, secondLine.length()));
+            }
+            mediaSizeBadgeTextPaint.getFontMetrics(mediaSizeBadgeFontMetrics);
+
+            mediaSizeBadgeLayoutText = text;
+            mediaSizeBadgeLayoutImageWidth = imageWidth;
+            mediaSizeBadgeLayoutImageHeight = imageHeight;
+            mediaSizeBadgeLayoutAvailableHeight = availableHeight;
+            mediaSizeBadgeFirstLine = firstLine;
+            mediaSizeBadgeSecondLine = secondLine;
+            mediaSizeBadgeTextSize = textSize;
+            mediaSizeBadgeTextWidth = textWidth;
+            mediaSizeBadgeHeight = height;
+            mediaSizeBadgeHorizontalInset = horizontalInset;
+            mediaSizeBadgeVerticalInset = verticalInset;
+            mediaSizeBadgePaddingX = paddingX;
+            mediaSizeBadgeAscentDescentHalf = (mediaSizeBadgeFontMetrics.ascent + mediaSizeBadgeFontMetrics.descent) / 2f;
         }
-        firstLine = TextUtils.ellipsize(firstLine, mediaSizeBadgeTextPaint, availableTextWidth, TextUtils.TruncateAt.END);
-        float textWidth = mediaSizeBadgeTextPaint.measureText(firstLine, 0, firstLine.length());
-        if (secondLine != null) {
-            textWidth = Math.max(textWidth, mediaSizeBadgeTextPaint.measureText(secondLine, 0, secondLine.length()));
+
+        if (mediaSizeBadgeFirstLine == null) {
+            return;
         }
-        float left = photoImage.getImageX() + horizontalInset;
-        float top = MediaSizeBadgePolicy.getBadgeTop(photoImage.getImageY() + verticalInset,
-                nativeMediaInfoBottom, dp(4), height, photoImage.getImageY2() - verticalInset);
+        float left = photoImage.getImageX() + mediaSizeBadgeHorizontalInset;
+        float top = MediaSizeBadgePolicy.getBadgeTop(photoImage.getImageY() + mediaSizeBadgeVerticalInset,
+                nativeMediaInfoBottom, dp(4), mediaSizeBadgeHeight, photoImage.getImageY2() - mediaSizeBadgeVerticalInset);
         if (Float.isNaN(top)) {
             return;
         }
-        float right = Math.min(left + textWidth + paddingX * 2, photoImage.getImageX() + imageWidth - horizontalInset);
-        mediaSizeBadgeRect.set(left, top, right, top + height);
+        float right = Math.min(left + mediaSizeBadgeTextWidth + mediaSizeBadgePaddingX * 2, photoImage.getImageX() + imageWidth - mediaSizeBadgeHorizontalInset);
+        mediaSizeBadgeRect.set(left, top, right, top + mediaSizeBadgeHeight);
 
         mediaSizeBadgeBackgroundPaint.setColor(0x80000000);
         mediaSizeBadgeBackgroundPaint.setAlpha(0x50);
+        mediaSizeBadgeTextPaint.setColor(Color.WHITE);
+        mediaSizeBadgeTextPaint.setTextSize(mediaSizeBadgeTextSize);
+        mediaSizeBadgeTextPaint.setFakeBoldText(false);
         mediaSizeBadgeTextPaint.setAlpha(0xE0);
         canvas.drawRoundRect(mediaSizeBadgeRect, dp(6), dp(6), mediaSizeBadgeBackgroundPaint);
-        Paint.FontMetrics fontMetrics = mediaSizeBadgeTextPaint.getFontMetrics();
-        float baseline = mediaSizeBadgeRect.centerY() - (fontMetrics.ascent + fontMetrics.descent) / 2f
-                - (secondLine != null ? lineHeight / 2f : 0);
-        canvas.drawText(firstLine, 0, firstLine.length(), left + paddingX, baseline, mediaSizeBadgeTextPaint);
-        if (secondLine != null) {
-            canvas.drawText(secondLine, 0, secondLine.length(), left + paddingX, baseline + lineHeight, mediaSizeBadgeTextPaint);
+        float baseline = mediaSizeBadgeRect.centerY() - mediaSizeBadgeAscentDescentHalf
+                - (mediaSizeBadgeSecondLine != null ? lineHeight / 2f : 0);
+        canvas.drawText(mediaSizeBadgeFirstLine, 0, mediaSizeBadgeFirstLine.length(), left + mediaSizeBadgePaddingX, baseline, mediaSizeBadgeTextPaint);
+        if (mediaSizeBadgeSecondLine != null) {
+            canvas.drawText(mediaSizeBadgeSecondLine, 0, mediaSizeBadgeSecondLine.length(), left + mediaSizeBadgePaddingX, baseline + lineHeight, mediaSizeBadgeTextPaint);
         }
     }
 

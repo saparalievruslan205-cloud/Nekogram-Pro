@@ -4,6 +4,8 @@ import android.app.Application;
 
 import androidx.media3.common.ParserException;
 import androidx.media3.common.PlaybackException;
+import androidx.media3.exoplayer.mediacodec.MediaCodecDecoderException;
+import androidx.media3.exoplayer.mediacodec.MediaCodecInfo;
 import androidx.media3.exoplayer.source.UnrecognizedInputFormatException;
 
 import org.junit.Rule;
@@ -55,6 +57,22 @@ public class VideoPlaybackRecoveryTest {
         assertTrue(VideoPlaybackRecovery.isContainerError(ParserException.createForMalformedContainer("broken", null)));
         assertTrue(VideoPlaybackRecovery.isContainerError(new UnrecognizedInputFormatException("broken", android.net.Uri.EMPTY)));
         assertFalse(VideoPlaybackRecovery.isDecoderError(ParserException.createForMalformedContainer("broken", null)));
+    }
+
+    @Test
+    public void recognizesAv1DecoderErrorsCaseInsensitively() {
+        MediaCodecInfo av1Codec = MediaCodecInfo.newInstance(
+                "c2.qti.av1.decoder", "video/av01", "video/av01", null, false, false, false, false, false);
+        MediaCodecInfo avcCodec = MediaCodecInfo.newInstance(
+                "c2.qti.avc.decoder", "video/avc", "video/avc", null, false, false, false, false, false);
+        assertTrue(VideoPlaybackRecovery.isAv1DecoderError(
+                new MediaCodecDecoderException(new IllegalStateException("av1 failed"), av1Codec)));
+        assertTrue(VideoPlaybackRecovery.isAv1DecoderError(
+                new MediaCodecDecoderException(new IllegalStateException("AV01 decode error"), null)));
+        assertFalse(VideoPlaybackRecovery.isAv1DecoderError(
+                new MediaCodecDecoderException(new IllegalStateException("h264 failed"), avcCodec)));
+        assertFalse(VideoPlaybackRecovery.isAv1DecoderError(new IOException("av1 error")));
+        assertFalse(VideoPlaybackRecovery.isAv1DecoderError(null));
     }
 
     @Test

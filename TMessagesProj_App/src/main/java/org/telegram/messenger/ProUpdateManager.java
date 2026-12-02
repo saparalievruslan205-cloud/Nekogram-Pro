@@ -76,7 +76,7 @@ final class ProUpdateManager {
                         update = result;
                         lastCheck = System.currentTimeMillis();
                         SharedConfig.lastUpdateCheckTime = lastCheck;
-                        SharedConfig.saveConfig();
+                        Utilities.globalQueue.postRunnable(SharedConfig::saveConfig);
                         SharedPreferences.Editor editor = preferences().edit().putLong("last_check", lastCheck);
                         if (result == null) {
                             editor.remove("version").remove("version_code")

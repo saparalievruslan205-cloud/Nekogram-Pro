@@ -1040,12 +1040,15 @@ public class ChatActivity extends BaseFragment implements
     private Runnable unselectRunnable;
 
     private String currentPicturePath;
+    private boolean pendingSystemPhotoPickerWaiting;
     private boolean pendingSystemPhotoPickerSingle;
     private int pendingSystemPhotoPickerMaxItems;
     private boolean systemPhotoPickerProcessing;
     private CharSequence pendingSystemPhotoPickerCaption;
     private boolean pendingSystemPhotoPickerAllowImages;
     private boolean pendingSystemPhotoPickerAllowVideos;
+    private java.util.concurrent.atomic.AtomicBoolean systemPhotoPickerCopyCancelled;
+    private AlertDialog systemPhotoPickerProgressDialog;
 
     private static final int REQUEST_CODE_SYSTEM_PHOTO_PICKER = 23;
 
@@ -3611,6 +3614,17 @@ public class ChatActivity extends BaseFragment implements
     public void onFragmentDestroy() {
         selectionMediaGestureController.cancel();
         pendingGallerySaveMessages = null;
+        if (systemPhotoPickerCopyCancelled != null) {
+            systemPhotoPickerCopyCancelled.set(true);
+            systemPhotoPickerCopyCancelled = null;
+        }
+        if (systemPhotoPickerProgressDialog != null) {
+            try {
+                systemPhotoPickerProgressDialog.dismiss();
+            } catch (Exception ignore) {
+            }
+            systemPhotoPickerProgressDialog = null;
+        }
         super.onFragmentDestroy();
         if (messageMetricsView != null) {
             messageMetricsView.finish();
@@ -14667,7 +14681,7 @@ public class ChatActivity extends BaseFragment implements
     }
 
     private void launchSystemPhotoPicker(CharSequence caption) {
-        if (pendingSystemPhotoPickerMaxItems > 0 || systemPhotoPickerProcessing) {
+        if (pendingSystemPhotoPickerWaiting || pendingSystemPhotoPickerMaxItems > 0 || systemPhotoPickerProcessing) {
             return;
         }
         Activity activity = getParentActivity();
@@ -14685,6 +14699,7 @@ public class ChatActivity extends BaseFragment implements
         if (Build.VERSION.SDK_INT >= 33 && maxItems > 1) {
             maxItems = Math.min(maxItems, MediaStore.getPickImagesMaxLimit());
         }
+        pendingSystemPhotoPickerWaiting = true;
         pendingSystemPhotoPickerSingle = maxItems <= 1;
         pendingSystemPhotoPickerMaxItems = Math.max(2, maxItems);
         pendingSystemPhotoPickerCaption = caption;
@@ -14717,6 +14732,7 @@ public class ChatActivity extends BaseFragment implements
             }
             startActivityForResult(intent, REQUEST_CODE_SYSTEM_PHOTO_PICKER);
         } catch (Throwable e) {
+            pendingSystemPhotoPickerWaiting = false;
             pendingSystemPhotoPickerSingle = false;
             pendingSystemPhotoPickerMaxItems = 0;
             pendingSystemPhotoPickerCaption = null;
@@ -14728,16 +14744,27 @@ public class ChatActivity extends BaseFragment implements
     }
 
     private void handleSystemPhotoPickerResult(int resultCode, Intent data) {
+        final boolean wasWaiting = pendingSystemPhotoPickerWaiting;
         final boolean singleSelection = pendingSystemPhotoPickerSingle;
-        final int maxItems = Math.max(2, pendingSystemPhotoPickerMaxItems);
+        int restoredMaxItems = pendingSystemPhotoPickerMaxItems;
         final CharSequence caption = pendingSystemPhotoPickerCaption;
-        final boolean allowImages = pendingSystemPhotoPickerAllowImages;
-        final boolean allowVideos = pendingSystemPhotoPickerAllowVideos;
+        boolean allowImages = pendingSystemPhotoPickerAllowImages;
+        boolean allowVideos = pendingSystemPhotoPickerAllowVideos;
+        pendingSystemPhotoPickerWaiting = false;
         pendingSystemPhotoPickerSingle = false;
         pendingSystemPhotoPickerMaxItems = 0;
         pendingSystemPhotoPickerCaption = null;
         pendingSystemPhotoPickerAllowImages = false;
         pendingSystemPhotoPickerAllowVideos = false;
+
+        if (!wasWaiting && !allowImages && !allowVideos) {
+            allowImages = true;
+            allowVideos = true;
+            restoredMaxItems = Math.max(restoredMaxItems, 150);
+        }
+        final int maxItems = Math.max(2, restoredMaxItems);
+        final boolean finalAllowImages = allowImages;
+        final boolean finalAllowVideos = allowVideos;
 
         if (resultCode != Activity.RESULT_OK) {
             return;
@@ -14766,56 +14793,104 @@ public class ChatActivity extends BaseFragment implements
         }
         systemPhotoPickerProcessing = true;
 
-        Utilities.globalQueue.postRunnable(() -> {
-            ArrayList<SendMessagesHelper.SendingMediaInfo> media = new ArrayList<>(selectedUris.size());
-            for (Uri uri : selectedUris) {
+        if (systemPhotoPickerCopyCancelled != null) {
+            systemPhotoPickerCopyCancelled.set(true);
+        }
+        final java.util.concurrent.atomic.AtomicBoolean cancelFlag = systemPhotoPickerCopyCancelled = new java.util.concurrent.atomic.AtomicBoolean(false);
+        if (systemPhotoPickerProgressDialog != null) {
+            try {
+                systemPhotoPickerProgressDialog.dismiss();
+            } catch (Exception ignore) {
+            }
+            systemPhotoPickerProgressDialog = null;
+        }
+        final AlertDialog progressDialog;
+        Activity activity = getParentActivity();
+        if (activity != null) {
+            progressDialog = new AlertDialog(activity, AlertDialog.ALERT_TYPE_LOADING, themeDelegate);
+            progressDialog.setTitle(LocaleController.getString(R.string.Loading));
+            progressDialog.setMessage(String.format(Locale.US, "0 / %d", selectedUris.size()));
+            progressDialog.setProgress(0);
+            progressDialog.setCanCancel(true);
+            progressDialog.setNegativeButton(LocaleController.getString(R.string.Cancel), (d, which) -> {
+                cancelFlag.set(true);
+                d.dismiss();
+            });
+            progressDialog.setOnCancelListener(d -> cancelFlag.set(true));
+            systemPhotoPickerProgressDialog = progressDialog;
+            progressDialog.showDelayed(200);
+        } else {
+            progressDialog = null;
+        }
+
+        MediaController.copyPickedUrisWithMime(selectedUris, currentAccount, (done, total) -> {
+            if (cancelFlag.get() || progressDialog == null) {
+                return;
+            }
+            progressDialog.setProgress(total > 0 ? Math.min(100, done * 100 / total) : 0);
+            progressDialog.setMessage(String.format(Locale.US, "%d / %d", done, total));
+        }, (copiedFiles, skippedOversized) -> {
+            systemPhotoPickerProcessing = false;
+            if (systemPhotoPickerCopyCancelled == cancelFlag) {
+                systemPhotoPickerCopyCancelled = null;
+            }
+            if (progressDialog != null) {
                 try {
-                    String mimeType = ApplicationLoader.applicationContext.getContentResolver().getType(uri);
-                    String fileName = MediaController.getFileName(uri);
-                    boolean isVisualMimeType = mimeType != null && (mimeType.startsWith("image/") || mimeType.startsWith("video/"));
-                    String extension = isVisualMimeType ? android.webkit.MimeTypeMap.getSingleton().getExtensionFromMimeType(mimeType) : null;
-                    if (!isVisualMimeType && fileName != null) {
-                        int dot = fileName.lastIndexOf('.');
-                        if (dot >= 0) {
-                            extension = fileName.substring(dot + 1);
-                        }
-                    }
-                    if (!isVisualMimeType && !TextUtils.isEmpty(extension)) {
-                        mimeType = android.webkit.MimeTypeMap.getSingleton().getMimeTypeFromExtension(extension.toLowerCase(Locale.US));
-                    }
-                    boolean isVideo = mimeType != null && mimeType.startsWith("video/");
-                    if (isVideo ? !allowVideos : !allowImages) {
+                    progressDialog.dismiss();
+                } catch (Exception ignore) {
+                }
+                if (systemPhotoPickerProgressDialog == progressDialog) {
+                    systemPhotoPickerProgressDialog = null;
+                }
+            }
+            if (cancelFlag.get() || isFinished || getParentActivity() == null) {
+                if (copiedFiles != null && !copiedFiles.isEmpty()) {
+                    Utilities.globalQueue.postRunnable(() -> MediaController.deletePickedFiles(copiedFiles));
+                }
+                return;
+            }
+            if (skippedOversized != null && !skippedOversized.isEmpty()) {
+                String limitText = AndroidUtilities.formatFileSize(MediaController.getPickedFileSizeLimit(currentAccount));
+                String text = LocaleController.getString(R.string.FileTooLarge) + " (" + skippedOversized.size() + ", " + limitText + ")";
+                BulletinFactory.of(ChatActivity.this).createErrorBulletin(text).show();
+            }
+            ArrayList<SendMessagesHelper.SendingMediaInfo> media = new ArrayList<>(copiedFiles != null ? copiedFiles.size() : 0);
+            ArrayList<String> usedPaths = new ArrayList<>();
+            ArrayList<String> discardedPaths = new ArrayList<>();
+            if (copiedFiles != null) {
+                for (MediaController.PickedFile pickedFile : copiedFiles) {
+                    if (pickedFile == null || TextUtils.isEmpty(pickedFile.path)) {
                         continue;
                     }
-                    if (!allowSendGifs() && "image/gif".equalsIgnoreCase(mimeType)) {
-                        continue;
-                    }
-                    if (TextUtils.isEmpty(extension)) {
-                        extension = isVideo ? "mp4" : "jpg";
-                    }
-                    String path = MediaController.copyFileToCache(uri, extension, FileLoader.DEFAULT_MAX_FILE_SIZE);
-                    if (TextUtils.isEmpty(path)) {
+                    String path = pickedFile.path;
+                    String mimeType = pickedFile.resolveMimeType();
+                    boolean isVideo = pickedFile.isVideo();
+                    if ((isVideo ? !finalAllowVideos : !finalAllowImages)
+                            || (!allowSendGifs() && "image/gif".equalsIgnoreCase(mimeType))) {
+                        discardedPaths.add(path);
                         continue;
                     }
                     SendMessagesHelper.SendingMediaInfo info = new SendMessagesHelper.SendingMediaInfo();
                     info.path = path;
                     info.isVideo = isVideo;
                     media.add(info);
-                } catch (Throwable e) {
-                    FileLog.e(e);
+                    usedPaths.add(path);
                 }
             }
-            AndroidUtilities.runOnUIThread(() -> {
-                systemPhotoPickerProcessing = false;
-                if (media.isEmpty()) {
-                    showAttachmentError();
-                } else if (chatAttachAlert != null && chatAttachAlert.isStickerMode) {
-                    chatAttachAlert.getPhotoLayout().openPickedPhotoForSticker(media);
-                } else if (!openPhotosEditor(media, caption)) {
+            if (!discardedPaths.isEmpty()) {
+                Utilities.globalQueue.postRunnable(() -> MediaController.deletePickedCacheFiles(discardedPaths));
+            }
+            if (media.isEmpty()) {
+                if (skippedOversized == null || skippedOversized.isEmpty()) {
                     showAttachmentError();
                 }
-            });
-        });
+            } else if (chatAttachAlert != null && chatAttachAlert.isStickerMode) {
+                chatAttachAlert.getPhotoLayout().openPickedPhotoForSticker(media);
+            } else if (!openPhotosEditor(media, caption, usedPaths)) {
+                Utilities.globalQueue.postRunnable(() -> MediaController.deletePickedCacheFiles(usedPaths));
+                showAttachmentError();
+            }
+        }, cancelFlag);
     }
 
     private void openAttachMenu() {
@@ -20570,6 +20645,7 @@ public class ChatActivity extends BaseFragment implements
         if (!canSelectMessagesBetweenSelection()) {
             return;
         }
+        boolean limitReached = false;
         for (int index = 0; index < selectedMessagesIds.length; index++) {
             if (selectedMessagesIds[index].size() < 2) {
                 continue;
@@ -20582,18 +20658,26 @@ public class ChatActivity extends BaseFragment implements
                 end = Math.max(end, id);
             }
             for (MessageObject message : messages) {
-                if (selectedMessagesIds[0].size() + selectedMessagesIds[1].size() >= 100) {
-                    break;
-                }
                 if ((message.getDialogId() == dialog_id ? 0 : 1) == index
                         && message.getId() > begin && message.getId() < end
                         && message.contentType == 0 && selectedMessagesIds[index].get(message.getId()) == null) {
+                    if (selectedMessagesIds[0].size() + selectedMessagesIds[1].size() >= 100) {
+                        limitReached = true;
+                        break;
+                    }
                     addToSelectedMessages(message, false);
                 }
             }
         }
         updateActionModeTitle();
         updateVisibleRows();
+        if (limitReached) {
+            BulletinFactory.of(this).createSimpleBulletin(
+                    R.raw.info,
+                    LocaleController.getString(R.string.LimitReached),
+                    LocaleController.formatPluralString("MessagesSelected", 100)
+            ).show();
+        }
     }
 
     private void showSelectionOrderPreview() {
@@ -21466,12 +21550,17 @@ public class ChatActivity extends BaseFragment implements
     }
 
     public boolean openPhotosEditor(ArrayList<SendMessagesHelper.SendingMediaInfo> photoPathes, CharSequence caption) {
+        return openPhotosEditor(photoPathes, caption, null);
+    }
+
+    private boolean openPhotosEditor(ArrayList<SendMessagesHelper.SendingMediaInfo> photoPathes, CharSequence caption, ArrayList<String> tempCachePaths) {
         final ArrayList<MediaController.PhotoEntry> entries = createEntriesFromMedia(photoPathes,isSecretChat(), caption);
         if (entries.isEmpty()) {
             return false;
         }
         if (getParentActivity() != null) {
             final boolean[] checked = new boolean[entries.size()];
+            final boolean[] sent = new boolean[1];
             Arrays.fill(checked, true);
             PhotoViewer.getInstance().setParentActivity(this, themeDelegate);
             PhotoViewer.getInstance().openPhotoForSelect(new ArrayList<>(entries), entries.size() - 1, 0, false, new PhotoViewer.EmptyPhotoViewerProvider() {
@@ -21482,12 +21571,31 @@ public class ChatActivity extends BaseFragment implements
 
                 @Override
                 public void sendButtonPressed(int index, VideoEditedInfo videoEditedInfo, boolean notify, int scheduleDate, int scheduleRepeatPeriod, boolean forceDocument) {
+                    sent[0] = true;
+                    ArrayList<String> uncheckedPaths = null;
                     for (int i = entries.size() - 1; i >= 0; --i) {
                         if (!checked[i]) {
-                            entries.remove(i);
+                            MediaController.PhotoEntry removed = entries.remove(i);
+                            if (tempCachePaths != null && removed != null && removed.path != null && tempCachePaths.contains(removed.path)) {
+                                if (uncheckedPaths == null) {
+                                    uncheckedPaths = new ArrayList<>();
+                                }
+                                uncheckedPaths.add(removed.path);
+                            }
                         }
                     }
+                    if (uncheckedPaths != null) {
+                        final ArrayList<String> toDelete = uncheckedPaths;
+                        Utilities.globalQueue.postRunnable(() -> MediaController.deletePickedCacheFiles(toDelete));
+                    }
                     sendPhotosGroup(entries, notify, scheduleDate, forceDocument);
+                }
+
+                @Override
+                public void willHidePhotoViewer() {
+                    if (!sent[0] && tempCachePaths != null && !tempCachePaths.isEmpty()) {
+                        Utilities.globalQueue.postRunnable(() -> MediaController.deletePickedCacheFiles(tempCachePaths));
+                    }
                 }
 
                 @Override
@@ -22169,6 +22277,7 @@ public class ChatActivity extends BaseFragment implements
         if (currentPicturePath != null) {
             args.putString("path", currentPicturePath);
         }
+        args.putBoolean("systemPhotoPickerWaiting", pendingSystemPhotoPickerWaiting);
         args.putBoolean("systemPhotoPickerSingle", pendingSystemPhotoPickerSingle);
         args.putInt("systemPhotoPickerMaxItems", pendingSystemPhotoPickerMaxItems);
         args.putCharSequence("systemPhotoPickerCaption", pendingSystemPhotoPickerCaption);
@@ -22179,6 +22288,7 @@ public class ChatActivity extends BaseFragment implements
     @Override
     public void restoreSelfArgs(Bundle args) {
         currentPicturePath = args.getString("path");
+        pendingSystemPhotoPickerWaiting = args.getBoolean("systemPhotoPickerWaiting");
         pendingSystemPhotoPickerSingle = args.getBoolean("systemPhotoPickerSingle");
         pendingSystemPhotoPickerMaxItems = args.getInt("systemPhotoPickerMaxItems");
         pendingSystemPhotoPickerCaption = args.getCharSequence("systemPhotoPickerCaption");

@@ -116,6 +116,7 @@ public class PhotoAlbumPickerActivity extends BaseFragment implements Notificati
     private boolean systemPhotoPickerStarted;
     private boolean systemPhotoPickerSingle;
     private int systemPhotoPickerMaxItems;
+    private java.util.concurrent.atomic.AtomicBoolean pickerCopyCancelled;
     private static final int REQUEST_CODE_SYSTEM_PHOTO_PICKER = 220;
 
     private ActionBarPopupWindow sendPopupWindow;
@@ -160,6 +161,10 @@ public class PhotoAlbumPickerActivity extends BaseFragment implements Notificati
 
     @Override
     public void onFragmentDestroy() {
+        if (pickerCopyCancelled != null) {
+            pickerCopyCancelled.set(true);
+            pickerCopyCancelled = null;
+        }
         if (commentTextView != null) {
             commentTextView.onDestroy();
         }
@@ -806,57 +811,65 @@ public class PhotoAlbumPickerActivity extends BaseFragment implements Notificati
         }
 
         final CharSequence selectedCaption = allowCaption && commentTextView != null ? commentTextView.getText() : null;
-        Utilities.globalQueue.postRunnable(() -> {
-            ArrayList<SendMessagesHelper.SendingMediaInfo> media = new ArrayList<>(selectedUris.size());
-            for (Uri uri : selectedUris) {
-                try {
-                    String mimeType = ApplicationLoader.applicationContext.getContentResolver().getType(uri);
-                    String fileName = MediaController.getFileName(uri);
-                    boolean isVisualMimeType = mimeType != null && (mimeType.startsWith("image/") || mimeType.startsWith("video/"));
-                    String extension = isVisualMimeType ? android.webkit.MimeTypeMap.getSingleton().getExtensionFromMimeType(mimeType) : null;
-                    if (!isVisualMimeType && fileName != null) {
-                        int dot = fileName.lastIndexOf('.');
-                        if (dot >= 0) {
-                            extension = fileName.substring(dot + 1);
-                        }
+        ArrayList<Uri> filteredUris = new ArrayList<>(selectedUris.size());
+        for (Uri uri : selectedUris) {
+            try {
+                String mimeType = ApplicationLoader.applicationContext.getContentResolver().getType(uri);
+                if (mimeType == null) {
+                    String ext = MediaController.resolvePickedUriExtension(uri, null);
+                    if (!android.text.TextUtils.isEmpty(ext)) {
+                        mimeType = android.webkit.MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext.toLowerCase(java.util.Locale.US));
                     }
-                    if (!isVisualMimeType && !android.text.TextUtils.isEmpty(extension)) {
-                        mimeType = android.webkit.MimeTypeMap.getSingleton().getMimeTypeFromExtension(extension.toLowerCase(java.util.Locale.US));
-                    }
-                    boolean isVideo = mimeType != null && mimeType.startsWith("video/");
-                    if (isVideo && selectPhotoType != SELECT_TYPE_ALL && selectPhotoType != SELECT_TYPE_AVATAR_VIDEO) {
-                        continue;
-                    }
-                    if (!allowGifs && "image/gif".equalsIgnoreCase(mimeType)) {
-                        continue;
-                    }
-                    if (android.text.TextUtils.isEmpty(extension)) {
-                        extension = isVideo ? "mp4" : "jpg";
-                    }
-                    String path = MediaController.copyFileToCache(uri, extension, FileLoader.DEFAULT_MAX_FILE_SIZE);
-                    if (android.text.TextUtils.isEmpty(path)) {
-                        continue;
-                    }
-                    SendMessagesHelper.SendingMediaInfo info = new SendMessagesHelper.SendingMediaInfo();
-                    info.path = path;
-                    info.isVideo = isVideo;
-                    media.add(info);
-                } catch (Throwable e) {
-                    FileLog.e(e);
                 }
+                boolean isVideo = mimeType != null && mimeType.startsWith("video/");
+                if (isVideo && selectPhotoType != SELECT_TYPE_ALL && selectPhotoType != SELECT_TYPE_AVATAR_VIDEO) {
+                    continue;
+                }
+                if (!allowGifs && "image/gif".equalsIgnoreCase(mimeType)) {
+                    continue;
+                }
+                filteredUris.add(uri);
+            } catch (Throwable e) {
+                FileLog.e(e);
             }
-            AndroidUtilities.runOnUIThread(() -> {
-                finishFragment(false);
-                if (media.isEmpty()) {
-                    return;
+        }
+        if (filteredUris.isEmpty()) {
+            finishFragment(false);
+            return;
+        }
+        if (pickerCopyCancelled != null) {
+            pickerCopyCancelled.set(true);
+        }
+        final java.util.concurrent.atomic.AtomicBoolean cancelFlag = pickerCopyCancelled = new java.util.concurrent.atomic.AtomicBoolean(false);
+        MediaController.copyPickedUrisWithMime(filteredUris, currentAccount, null, (copiedFiles, skippedOversized) -> {
+            if (cancelFlag.get()) {
+                MediaController.deletePickedFiles(copiedFiles);
+                return;
+            }
+            if (!skippedOversized.isEmpty() && getParentActivity() != null) {
+                String limitText = AndroidUtilities.formatFileSize(MediaController.getPickedFileSizeLimit(currentAccount));
+                android.widget.Toast.makeText(getParentActivity(), LocaleController.getString(R.string.FileTooLarge) + " (" + limitText + ")", android.widget.Toast.LENGTH_SHORT).show();
+            }
+            ArrayList<SendMessagesHelper.SendingMediaInfo> media = new ArrayList<>(copiedFiles.size());
+            for (MediaController.PickedFile pickedFile : copiedFiles) {
+                if (pickedFile == null || android.text.TextUtils.isEmpty(pickedFile.path)) {
+                    continue;
                 }
-                if (chatActivity != null && selectPhotoType == SELECT_TYPE_ALL) {
-                    chatActivity.openPhotosEditor(media, selectedCaption);
-                } else if (delegate != null) {
-                    delegate.didSelectPhotos(media, false, 0);
-                }
-            });
-        });
+                SendMessagesHelper.SendingMediaInfo info = new SendMessagesHelper.SendingMediaInfo();
+                info.path = pickedFile.path;
+                info.isVideo = pickedFile.isVideo();
+                media.add(info);
+            }
+            finishFragment(false);
+            if (media.isEmpty()) {
+                return;
+            }
+            if (chatActivity != null && selectPhotoType == SELECT_TYPE_ALL) {
+                chatActivity.openPhotosEditor(media, selectedCaption);
+            } else if (delegate != null) {
+                delegate.didSelectPhotos(media, false, 0);
+            }
+        }, cancelFlag);
     }
 
     private void fixLayoutInternal() {

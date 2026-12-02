@@ -51,8 +51,13 @@ public class PagedGalleryIndexTest {
         field(null, "pendingMediaUris", ArrayList.class).clear();
         field(null, "queryingMediaUris", HashSet.class).clear();
         field(null, "repeatMediaQueries", HashSet.class).clear();
+        field(null, "waitingListeners", ArrayList.class).clear();
+        field(null, "activeListeners", HashSet.class).clear();
+        invoke(null, "unregisterMediaStoreObserver");
         setStatic("sharedIndex", null);
         setStatic("sharedSignal", null);
+        setStatic("sharedDirty", false);
+        setStatic("sharedIndexGeneration", -1L);
         setStatic("pendingMediaStoreChange", null);
         MediaController.allMediaAlbums.clear();
         MediaController.allPhotoAlbums.clear();
@@ -391,7 +396,7 @@ public class PagedGalleryIndexTest {
     public void legacyObserversSkipFullReloadWhenPagedIndexIsActive() throws Exception {
         setStatic("sharedIndex", index());
         // Register the real paged observer without starting an index scan.
-        PagedGalleryIndex.onGalleryChanged(context, uri(10));
+        invoke(null, "registerMediaStoreObserver", context);
         shadowOf(Looper.getMainLooper()).idle();
         for (String name : Arrays.asList("GalleryObserverInternal", "GalleryObserverExternal")) {
             Constructor<?> constructor = Class.forName(MediaController.class.getName() + "$" + name).getDeclaredConstructor();
@@ -451,7 +456,7 @@ public class PagedGalleryIndexTest {
         PagedGalleryIndex index = index(entries);
         field(index, "cache", LinkedHashMap.class).clear();
         TestProvider provider = new TestProvider();
-        provider.entered = new CountDownLatch(4);
+        provider.entered = new CountDownLatch(1);
         provider.release = new CountDownLatch(1);
         provider.cursor = new MatrixCursor(new String[]{"_id", "media_type", "bucket_id", "_data", "date_added", "datetaken", "orientation", "duration", "width", "height", "_size", "bucket_display_name", "volume_name"});
         ShadowContentResolver.registerProviderInternal("media", provider);
@@ -478,6 +483,90 @@ public class PagedGalleryIndexTest {
         assertEquals(0, fifthPageReady.getCount());
         assertEquals(5, provider.queries.get());
         assertTrue(field(index, "deferredPages", LinkedHashMap.class).isEmpty());
+    }
+
+    @Test
+    public void filtersNonVisualMediaUris() {
+        assertTrue(PagedGalleryIndex.isVisualMediaUri(null));
+        assertTrue(PagedGalleryIndex.isVisualMediaUri(Uri.parse("content://media/external/images/media/10")));
+        assertTrue(PagedGalleryIndex.isVisualMediaUri(Uri.parse("content://media/external_primary/video/media/20")));
+        assertFalse(PagedGalleryIndex.isVisualMediaUri(Uri.parse("content://media/external/audio/media/30")));
+        assertFalse(PagedGalleryIndex.isVisualMediaUri(Uri.parse("content://media/external/downloads/40")));
+        assertFalse(PagedGalleryIndex.isVisualMediaUri(Uri.parse("content://media/external/file/50")));
+        assertFalse(PagedGalleryIndex.isVisualMediaUri(Uri.parse("content://media/external")));
+        assertFalse(PagedGalleryIndex.isVisualMediaUri(Uri.parse("content://other.authority/external/images/media/10")));
+    }
+
+    @Test
+    public void observerRegistersOnRequestSharedAndUnregistersWhenLastListenerLeaves() throws Exception {
+        PagedGalleryIndex existing = index(entry(10, false));
+        setStatic("sharedIndex", existing);
+        PagedGalleryIndex.Listener listener = new PagedGalleryIndex.Listener() {
+            @Override public void onIndexReady(PagedGalleryIndex index) { }
+            @Override public void onPageReady() { }
+        };
+        assertNull(field(null, "mediaStoreObserver", Object.class));
+        PagedGalleryIndex.requestShared(context, listener);
+        assertNotNull(field(null, "mediaStoreObserver", Object.class));
+        assertTrue(PagedGalleryIndex.isSharedIndexActive());
+
+        PagedGalleryIndex.removeSharedListener(listener);
+        assertNull(field(null, "mediaStoreObserver", Object.class));
+        assertFalse(PagedGalleryIndex.isSharedIndexActive());
+        assertTrue(field(null, "sharedDirty", Boolean.class));
+    }
+
+    @Test
+    public void revokedPermissionClearsSharedIndexAndUnregistersObserver() throws Exception {
+        PagedGalleryIndex existing = index(entry(10, false));
+        setStatic("sharedIndex", existing);
+        invoke(null, "registerMediaStoreObserver", context);
+        shadowOf((Application) context).denyPermissions(android.Manifest.permission.READ_EXTERNAL_STORAGE);
+
+        AtomicReference<PagedGalleryIndex> received = new AtomicReference<>(existing);
+        PagedGalleryIndex.requestShared(context, new PagedGalleryIndex.Listener() {
+            @Override public void onIndexReady(PagedGalleryIndex index) { received.set(index); }
+            @Override public void onPageReady() { }
+        });
+
+        assertNull(received.get());
+        assertNull(field(null, "sharedIndex", Object.class));
+        assertNull(field(null, "mediaStoreObserver", Object.class));
+        assertTrue(field(existing, "closed", Boolean.class));
+    }
+
+    @Test
+    public void pendingRowIsNotDeletedByReconcileMissingMedia() throws Exception {
+        PagedGalleryIndex index = index(entry(10, false));
+        setStatic("sharedIndex", index);
+        TestProvider provider = new TestProvider();
+        provider.cursor = new MatrixCursor(new String[16]);
+        provider.cursor.addRow(new Object[]{10, 1, 7, "Camera", 1, 0, 1, "/media/10", "image/jpeg", 1, 1, 1, 0, 0, "external_primary", 1});
+        ShadowContentResolver.registerProviderInternal("media", provider);
+
+        Object result = invoke(null, "queryMediaEntries", context, "external_primary", 10);
+        assertFalse(field(result, "emptyCursor", Boolean.class));
+        assertTrue(field(result, "entries", ArrayList.class).isEmpty());
+        assertFalse((Boolean) invoke(null, "reconcileMissingMedia", "external_primary", 10, result));
+        assertEquals(1, index.getAllMedia().size());
+    }
+
+    @Test
+    public void buildPageSelectionUsesInClauseGroupedByVolume() {
+        int[] ids = {10, 20, 30};
+        String[] volumeTable = {"external_primary", "abcd-1234"};
+        byte[] volumeIndices = {0, 0, 1};
+        int[] positions = {0, 1, 2};
+
+        ArrayList<String> argsNoVol = new ArrayList<>();
+        String sqlNoVol = PagedGalleryIndex.buildPageSelection(ids, volumeTable, volumeIndices, positions, false, argsNoVol);
+        assertEquals("_id IN (?,?,?)", sqlNoVol);
+        assertEquals(Arrays.asList("10", "20", "30"), argsNoVol);
+
+        ArrayList<String> argsWithVol = new ArrayList<>();
+        String sqlWithVol = PagedGalleryIndex.buildPageSelection(ids, volumeTable, volumeIndices, positions, true, argsWithVol);
+        assertEquals("(_id IN (?,?) AND volume_name = ?) OR (_id IN (?) AND volume_name = ?)", sqlWithVol);
+        assertEquals(Arrays.asList("10", "20", "external_primary", "30", "abcd-1234"), argsWithVol);
     }
 
     private static Uri uri(int id) {
@@ -511,13 +600,22 @@ public class PagedGalleryIndexTest {
         HashMap<String, SparseIntArray> positions = new HashMap<>();
         int[] ids = new int[entries.length];
         long[] dates = new long[entries.length];
-        String[] volumes = new String[entries.length];
+        ArrayList<String> volumeTableList = new ArrayList<>();
+        HashMap<String, Integer> volumeToIndex = new HashMap<>();
+        byte[] volumeIndices = new byte[entries.length];
         for (int i = 0; i < entries.length; i++) {
             MediaController.PhotoEntry entry = entries[i];
             ids[i] = entry.imageId;
             dates[i] = entry.dateTaken;
-            volumes[i] = entry.mediaStoreUri.getPathSegments().get(0);
-            positions.computeIfAbsent(volumes[i], ignored -> new SparseIntArray()).put(ids[i], i);
+            String vol = entry.mediaStoreUri.getPathSegments().get(0);
+            Integer volIdx = volumeToIndex.get(vol);
+            if (volIdx == null) {
+                volIdx = volumeTableList.size();
+                volumeTableList.add(vol);
+                volumeToIndex.put(vol, volIdx);
+            }
+            volumeIndices[i] = (byte) volIdx.intValue();
+            positions.computeIfAbsent(vol, ignored -> new SparseIntArray()).put(ids[i], i);
             for (PagedGalleryIndex.Album album : Arrays.asList(media, entry.isVideo ? videos : photos, bucket)) {
                 invoke(field(album, "positions", Object.class), "add", i);
                 if (album.coverPhoto == null) album.coverPhoto = entry;
@@ -527,6 +625,7 @@ public class PagedGalleryIndexTest {
                 if (photoBucket.coverPhoto == null) photoBucket.coverPhoto = entry;
             }
         }
+        String[] volumeTable = volumeTableList.toArray(new String[0]);
         ArrayList<PagedGalleryIndex.Album> albums = new ArrayList<>();
         albums.add(media);
         if (photos.size() > 0) albums.add(photos);
@@ -537,7 +636,7 @@ public class PagedGalleryIndexTest {
         if (photoBucket.size() > 0) photoAlbums.add(photoBucket);
         Constructor<?> constructor = PagedGalleryIndex.class.getDeclaredConstructors()[0];
         constructor.setAccessible(true);
-        PagedGalleryIndex index = (PagedGalleryIndex) constructor.newInstance(context, ids, dates, volumes, positions, albums, photoAlbums, media, photos, videos);
+        PagedGalleryIndex index = (PagedGalleryIndex) constructor.newInstance(context, ids, dates, volumeTable, volumeIndices, positions, albums, photoAlbums, media, photos, videos);
         LinkedHashMap<Integer, MediaController.PhotoEntry> cache = field(index, "cache", LinkedHashMap.class);
         for (int i = 0; i < entries.length; i++) cache.put(i, entries[i]);
         return index;
@@ -609,7 +708,11 @@ public class PagedGalleryIndexTest {
                 MatrixCursor result = new MatrixCursor(projection);
                 if (count == publishAfterQueries) onFinalEmptyQuery.run();
                 if (count > publishAfterQueries) {
-                    result.addRow(new Object[]{99, 1, 7, "Camera", 99, 0, 99, "/media/99", "image/jpeg", 1, 1, 10, 0, 0, "external_primary"});
+                    if (projection.length > 15) {
+                        result.addRow(new Object[]{99, 1, 7, "Camera", 99, 0, 99, "/media/99", "image/jpeg", 1, 1, 10, 0, 0, "external_primary", 0});
+                    } else {
+                        result.addRow(new Object[]{99, 1, 7, "Camera", 99, 0, 99, "/media/99", "image/jpeg", 1, 1, 10, 0, 0, "external_primary"});
+                    }
                 }
                 return result;
             }
