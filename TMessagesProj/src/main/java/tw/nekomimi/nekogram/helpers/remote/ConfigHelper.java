@@ -85,6 +85,9 @@ public class ConfigHelper extends BaseRemoteHelper {
     }
 
     public static List<News> getNewsForProxy() {
+        if (NekoConfig.shouldHideSponsored()) {
+            return Collections.emptyList();
+        }
         return getNews()
                 .stream()
                 .filter(news -> news.type == TYPE_PROXY)
@@ -93,6 +96,9 @@ public class ConfigHelper extends BaseRemoteHelper {
     }
 
     public static List<News> getNewsForSettings() {
+        if (NekoConfig.shouldHideSponsored()) {
+            return Collections.emptyList();
+        }
         return getNews()
                 .stream()
                 .filter(news -> news.type == TYPE_NEWS || news.type == TYPE_PROXY)
@@ -101,6 +107,9 @@ public class ConfigHelper extends BaseRemoteHelper {
     }
 
     public static TLRPC.TL_pendingSuggestion getNewsSuggestion() {
+        if (NekoConfig.shouldHideSponsored()) {
+            return null;
+        }
         return getNews()
                 .stream()
                 .filter(news -> news.type == TYPE_SUGGESTION)

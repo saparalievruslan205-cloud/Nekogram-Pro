@@ -816,7 +816,14 @@ public class ChatActivity extends BaseFragment implements
     public boolean loadingPinnedMessagesList;
     private boolean pinnedEndReached;
 
+    static boolean shouldPinOneSide(boolean isSelf, boolean alsoForOther) {
+        return !isSelf && !alsoForOther;
+    }
+
     public void reloadPinnedMessages() {
+        if (BuildVars.LOGS_ENABLED) {
+            FileLog.d("PinDebug: ChatActivity reloadPinnedMessages dialogId=" + dialog_id + " clearing=" + pinnedMessageIds);
+        }
         pinnedMessageIds.clear();
         pinnedMessageObjects.clear();
         currentPinnedMessageId = 0;
@@ -12585,7 +12592,11 @@ public class ChatActivity extends BaseFragment implements
         pinnedListButton.setOnClickListener(v -> openPinnedMessagesList(false));
         pinnedListButton.setOnLongClickListener(v -> {
             SharedPreferences preferences = MessagesController.getNotificationsSettings(currentAccount);
-            preferences.edit().putInt("pin_" + dialog_id, pinnedMessageIds.get(0)).commit();
+            int hiddenPinId = pinnedMessageIds.get(0);
+            if (BuildVars.LOGS_ENABLED) {
+                FileLog.d("PinDebug: ChatActivity hide via pin_ (pinnedListButton longClick) dialogId=" + dialog_id + " pinId=" + hiddenPinId);
+            }
+            preferences.edit().putInt("pin_" + dialog_id, hiddenPinId).commit();
             updatePinnedMessageView(true);
             return true;
         });
@@ -12636,13 +12647,21 @@ public class ChatActivity extends BaseFragment implements
                 builder.setNegativeButton(LocaleController.getString(R.string.Cancel), null);
                 builder.setNeutralButton(LocaleController.getString(R.string.Hide),(dialogInterface, i) -> {
                     SharedPreferences preferences = MessagesController.getNotificationsSettings(currentAccount);
-                    preferences.edit().putInt("pin_" + dialog_id, pinnedMessageIds.get(0)).commit();
+                    int hiddenPinId = pinnedMessageIds.get(0);
+                    if (BuildVars.LOGS_ENABLED) {
+                        FileLog.d("PinDebug: ChatActivity hide via pin_ (closePinned neutral) dialogId=" + dialog_id + " pinId=" + hiddenPinId);
+                    }
+                    preferences.edit().putInt("pin_" + dialog_id, hiddenPinId).commit();
                     updatePinnedMessageView(true);
                 });
                 showDialog(builder.create());
             } else if (!pinnedMessageIds.isEmpty()) {
                 SharedPreferences preferences = MessagesController.getNotificationsSettings(currentAccount);
-                preferences.edit().putInt("pin_" + dialog_id, pinnedMessageIds.get(0)).commit();
+                int hiddenPinId = pinnedMessageIds.get(0);
+                if (BuildVars.LOGS_ENABLED) {
+                    FileLog.d("PinDebug: ChatActivity hide via pin_ (closePinned !allowPin) dialogId=" + dialog_id + " pinId=" + hiddenPinId);
+                }
+                preferences.edit().putInt("pin_" + dialog_id, hiddenPinId).commit();
                 updatePinnedMessageView(true);
             }
         });
@@ -12757,9 +12776,16 @@ public class ChatActivity extends BaseFragment implements
                     if (hide) {
                         SharedPreferences preferences = MessagesController.getNotificationsSettings(currentAccount);
                         if (pinnedMessageIds.isEmpty()) {
+                            if (BuildVars.LOGS_ENABLED) {
+                                FileLog.d("PinDebug: ChatActivity hide via pin_ (onUnpin remove) dialogId=" + dialog_id);
+                            }
                             preferences.edit().remove("pin_" + dialog_id).commit();
                         } else {
-                            preferences.edit().putInt("pin_" + dialog_id, pinnedMessageIds.get(0)).commit();
+                            int hiddenPinId = pinnedMessageIds.get(0);
+                            if (BuildVars.LOGS_ENABLED) {
+                                FileLog.d("PinDebug: ChatActivity hide via pin_ (onUnpin) dialogId=" + dialog_id + " pinId=" + hiddenPinId);
+                            }
+                            preferences.edit().putInt("pin_" + dialog_id, hiddenPinId).commit();
                         }
                         updatePinnedMessageView(true);
                     } else {
@@ -13834,7 +13860,11 @@ public class ChatActivity extends BaseFragment implements
         undoView.showWithAction(dialog_id, UndoView.ACTION_CLEAR, () -> {
             if (!pinnedMessageIds.isEmpty()) {
                 SharedPreferences preferences = MessagesController.getNotificationsSettings(currentAccount);
-                preferences.edit().putInt("pin_" + dialog_id, pinnedMessageIds.get(0)).commit();
+                int hiddenPinId = pinnedMessageIds.get(0);
+                if (BuildVars.LOGS_ENABLED) {
+                    FileLog.d("PinDebug: ChatActivity hide via pin_ (ACTION_CLEAR) dialogId=" + dialog_id + " pinId=" + hiddenPinId + " clearing=" + pinnedMessageIds);
+                }
+                preferences.edit().putInt("pin_" + dialog_id, hiddenPinId).commit();
                 pinnedMessageIds.clear();
                 pinnedMessageObjects.clear();
                 currentPinnedMessageId = 0;
@@ -24076,6 +24106,9 @@ public class ChatActivity extends BaseFragment implements
             }
             int max_id = (Integer) args[1];
             if (!pinnedMessageIds.isEmpty()) {
+                if (BuildVars.LOGS_ENABLED) {
+                    FileLog.d("PinDebug: ChatActivity historyCleared dialogId=" + dialog_id + " maxId=" + max_id + " clearing=" + pinnedMessageIds);
+                }
                 pinnedMessageIds.clear();
                 pinnedMessageObjects.clear();
                 currentPinnedMessageId = 0;
@@ -25296,6 +25329,9 @@ public class ChatActivity extends BaseFragment implements
                     if (replaceObjects != null) {
                         loadingPinnedMessagesList = false;
                         if (maxId == 0) {
+                            if (BuildVars.LOGS_ENABLED) {
+                                FileLog.d("PinDebug: ChatActivity didLoadPinnedMessages clear dialogId=" + dialog_id + " clearing=" + pinnedMessageIds);
+                            }
                             pinnedMessageIds.clear();
                             pinnedMessageObjects.clear();
                         }
@@ -25334,6 +25370,9 @@ public class ChatActivity extends BaseFragment implements
                             }
                             if (object != null && (!isTopic || getTopicId() == MessageObject.getTopicId(currentAccount, object.messageOwner, ChatObject.isForum(currentChat)))) {
                                 pinnedMessageIds.add(mid);
+                                if (BuildVars.LOGS_ENABLED) {
+                                    FileLog.d("PinDebug: ChatActivity didLoadPinnedMessages add dialogId=" + dialog_id + " mid=" + mid);
+                                }
                                 pinnedMessageObjects.put(mid, object);
                                 if (replaceObjects == null) {
                                     totalPinnedMessagesCount++;
@@ -25346,6 +25385,9 @@ public class ChatActivity extends BaseFragment implements
                             }
                             pinnedMessageObjects.remove(mid);
                             pinnedMessageIds.remove(mid);
+                            if (BuildVars.LOGS_ENABLED) {
+                                FileLog.d("PinDebug: ChatActivity didLoadPinnedMessages remove dialogId=" + dialog_id + " mid=" + mid);
+                            }
                             if (replaceObjects == null) {
                                 totalPinnedMessagesCount--;
                             }
@@ -25403,6 +25445,9 @@ public class ChatActivity extends BaseFragment implements
                         getMediaDataController().loadReplyMessagesForMessages(arrayList, dialog_id, 0, 0, null, classGuid, null);
                         updateMessagesVisiblePart(false);
                     } else {
+                        if (BuildVars.LOGS_ENABLED) {
+                            FileLog.d("PinDebug: ChatActivity didLoadPinnedMessages clearAll dialogId=" + dialog_id + " clearing=" + pinnedMessageIds);
+                        }
                         pinnedMessageIds.clear();
                         pinnedMessageObjects.clear();
                         currentPinnedMessageId = 0;
@@ -25779,6 +25824,9 @@ public class ChatActivity extends BaseFragment implements
                     pinnedMessageIds = pinnedMessages;
                     pinnedMessageObjects = (HashMap<Integer, MessageObject>) args[2];
                 }
+                if (BuildVars.LOGS_ENABLED) {
+                    FileLog.d("PinDebug: ChatActivity pinnedInfoDidLoad dialogId=" + dialog_id + " ids=" + pinnedMessageIds);
+                }
                 maxPinnedMessageId = pinnedMessageIds.size() > 0 ? pinnedMessageIds.get(pinnedMessageIds.size() - 1) : 0;
                 int fallbackId = pinnedMessageIds.isEmpty() ? 0 : pinnedMessageIds.get(0);
                 if (isTopic) {
@@ -25787,6 +25835,9 @@ public class ChatActivity extends BaseFragment implements
                         int messageId = pinnedMessages.get(i);
                         MessageObject messageObject = pinnedMessageObjects.get(messageId);
                         if (messageObject == null) {
+                            if (BuildVars.LOGS_ENABLED) {
+                                FileLog.d("PinDebug: ChatActivity pinnedInfoDidLoad removeNull dialogId=" + dialog_id + " mid=" + messageId);
+                            }
                             pinnedMessageIds.remove(i);
                             i--;
                             continue;
@@ -25795,6 +25846,9 @@ public class ChatActivity extends BaseFragment implements
                         long messageTopicId = MessageObject.getTopicId(currentAccount, messageObject.messageOwner, true);
                         if (getTopicId() != messageTopicId) {
                             pinnedMessageObjects.remove(messageId);
+                            if (BuildVars.LOGS_ENABLED) {
+                                FileLog.d("PinDebug: ChatActivity pinnedInfoDidLoad removeOtherTopic dialogId=" + dialog_id + " mid=" + messageId);
+                            }
                             pinnedMessageIds.remove(i);
                             i--;
                         }
@@ -26823,6 +26877,16 @@ public class ChatActivity extends BaseFragment implements
     private Pattern sponsoredUrlPattern;
     private MessageObject botSponsoredMessage;
     private void addSponsoredMessages(boolean animated) {
+        if (NekoConfig.shouldHideSponsored()) {
+            if (botSponsoredMessage != null) {
+                botSponsoredMessage = null;
+                updateTopPanel(true);
+            }
+            if (notPushedSponsoredMessages != null) {
+                notPushedSponsoredMessages.clear();
+            }
+            return;
+        }
         if (sponsoredMessagesAdded || chatMode != 0 || !ChatObject.isChannel(currentChat) && !UserObject.isBot(currentUser) || !forwardEndReached[0] || getUserConfig().isPremium() && getMessagesController().isSponsoredDisabled() || isReport()) {
             return;
         }
@@ -28237,6 +28301,9 @@ public class ChatActivity extends BaseFragment implements
                 if (pinnedMessageObjects.containsKey(mid)) {
                     pinnedMessageObjects.remove(mid);
                     pinnedMessageIds.remove(mid);
+                    if (BuildVars.LOGS_ENABLED) {
+                        FileLog.d("PinDebug: ChatActivity processDeletedMessages remove dialogId=" + dialog_id + " mid=" + mid);
+                    }
                     loadedPinnedMessagesCount = pinnedMessageIds.size();
                     totalPinnedMessagesCount--;
                     if (totalPinnedMessagesCount < 0) {
@@ -30288,6 +30355,9 @@ public class ChatActivity extends BaseFragment implements
             changed = hidePinnedMessageView(animated);
             if (headerItem != null) headerItem.hideSubItem(show_pinned);
         } else if (!pinnedMessageIds.isEmpty() && pinnedMessageIds.get(0) == preferences.getInt("pin_" + dialog_id, 0)) {
+            if (BuildVars.LOGS_ENABLED) {
+                FileLog.d("PinDebug: ChatActivity updatePinnedMessageView hidden by pin_ dialogId=" + dialog_id + " pinId=" + pinnedMessageIds.get(0));
+            }
             changed = hidePinnedMessageView(animated);
             if (headerItem != null) headerItem.showSubItem(show_pinned);
         } else {
@@ -36063,7 +36133,8 @@ public class ChatActivity extends BaseFragment implements
                     checks = new boolean[]{false, true};
                 }
                 builder.setPositiveButton(LocaleController.getString(R.string.PinMessage), (dialogInterface, i) -> {
-                    getMessagesController().pinMessage(currentChat, currentUser, mid, false, !checks[1], checks[0]);
+                    boolean oneSide = shouldPinOneSide(currentUser != null && UserObject.isUserSelf(currentUser), checks[1]);
+                    getMessagesController().pinMessage(currentChat, currentUser, mid, false, oneSide, checks[0]);
                     Bulletin bulletin = BulletinFactory.createPinMessageBulletin(this, themeDelegate);
                     bulletin.show();
                     View view = bulletin.getLayout();

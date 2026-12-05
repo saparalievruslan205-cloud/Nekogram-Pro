@@ -7,8 +7,10 @@ import android.view.View;
 import androidx.core.text.HtmlCompat;
 
 import org.telegram.messenger.LocaleController;
+import org.telegram.messenger.MessagesController;
 import org.telegram.messenger.R;
 import org.telegram.messenger.UserConfig;
+import org.telegram.messenger.video.VideoAds;
 import org.telegram.tgnet.ConnectionsManager;
 import org.telegram.ui.Cells.TextCheckCell;
 import org.telegram.ui.Components.ItemOptions;
@@ -44,6 +46,7 @@ public class NekoGeneralSettingsActivity extends BaseNekoSettingsActivity {
 
     private final int externalStreamingProtocolRow = rowId++;
 
+    private final int hideSponsoredRow = rowId++;
     private final int disabledInstantCameraRow = rowId++;
     private final int askBeforeCallRow = rowId++;
     private final int openArchiveOnPullRow = rowId++;
@@ -176,6 +179,7 @@ public class NekoGeneralSettingsActivity extends BaseNekoSettingsActivity {
         }
 
         items.add(UItem.asHeader(LocaleController.getString(R.string.General)));
+        items.add(UItem.asCheck(hideSponsoredRow, LocaleController.getString(R.string.HideSponsored)).slug("hideSponsored").setChecked(NekoConfig.hideSponsored));
         items.add(UItem.asCheck(disabledInstantCameraRow, LocaleController.getString(R.string.DisableInstantCamera)).slug("disabledInstantCamera").setChecked(NekoConfig.disableInstantCamera));
         items.add(UItem.asCheck(askBeforeCallRow, LocaleController.getString(R.string.AskBeforeCalling)).slug("askBeforeCall").setChecked(NekoConfig.askBeforeCall));
         items.add(UItem.asCheck(openArchiveOnPullRow, LocaleController.getString(R.string.OpenArchiveOnPull)).slug("openArchiveOnPull").setChecked(NekoConfig.openArchiveOnPull));
@@ -193,6 +197,23 @@ public class NekoGeneralSettingsActivity extends BaseNekoSettingsActivity {
             for (int a = 0; a < UserConfig.MAX_ACCOUNT_COUNT; a++) {
                 if (UserConfig.getInstance(a).isClientActivated()) {
                     ConnectionsManager.getInstance(a).checkConnection();
+                }
+            }
+        } else if (id == hideSponsoredRow) {
+            NekoConfig.toggleHideSponsored();
+            if (view instanceof TextCheckCell) {
+                ((TextCheckCell) view).setChecked(NekoConfig.hideSponsored);
+            }
+            VideoAds.dropCache();
+            for (int a = 0; a < UserConfig.MAX_ACCOUNT_COUNT; a++) {
+                if (UserConfig.getInstance(a).isClientActivated()) {
+                    MessagesController controller = MessagesController.getInstance(a);
+                    controller.clearSponsoredMessagesCache();
+                    if (NekoConfig.shouldHideSponsored()) {
+                        controller.clearProxyPromoDialog();
+                    } else {
+                        controller.checkPromoInfo(true);
+                    }
                 }
             }
         } else if (id == disabledInstantCameraRow) {

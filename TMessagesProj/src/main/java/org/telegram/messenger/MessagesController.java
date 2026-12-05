@@ -1613,6 +1613,10 @@ public class MessagesController extends BaseController implements NotificationCe
         promoDialogId = mainPreferences.getLong("proxy_dialog", 0);
         nextPromoInfoCheckTime = mainPreferences.getInt("nextPromoInfoCheckTime", 0);
         promoDialogType = mainPreferences.getInt("promo_dialog_type", 0);
+        if (promoDialogType == PROMO_TYPE_PROXY && NekoConfig.shouldHideSponsored()) {
+            promoDialogId = 0;
+            promoDialogType = 0;
+        }
         promoPsaMessage = mainPreferences.getString("promo_psa_message", null);
         promoPsaType = mainPreferences.getString("promo_psa_type", null);
         proxyDialogAddress = mainPreferences.getString("proxyDialogAddress", null);
@@ -9615,17 +9619,24 @@ public class MessagesController extends BaseController implements NotificationCe
         if (chat == null && user == null) {
             return;
         }
+        final long dialogId = chat != null ? -chat.id : user.id;
         TLRPC.TL_messages_updatePinnedMessage req = new TLRPC.TL_messages_updatePinnedMessage();
-        req.peer = getInputPeer(chat != null ? -chat.id : user.id);
+        req.peer = getInputPeer(dialogId);
         req.id = id;
         req.unpin = unpin;
         req.silent = !notify;
         req.pm_oneside = oneSide;
+        if (BuildVars.LOGS_ENABLED) {
+            FileLog.d("PinDebug: pinMessage send dialogId=" + dialogId + " id=" + id + " unpin=" + unpin + " oneSide=" + oneSide);
+        }
         getConnectionsManager().sendRequest(req, (response, error) -> {
+            if (BuildVars.LOGS_ENABLED) {
+                FileLog.d("PinDebug: pinMessage response dialogId=" + dialogId + " id=" + id + " unpin=" + unpin + " oneSide=" + oneSide + " error=" + (error != null ? error.code + ":" + error.text : "null"));
+            }
             if (error == null) {
                 ArrayList<Integer> ids = new ArrayList<>();
                 ids.add(id);
-                getMessagesStorage().updatePinnedMessages(chat != null ? -chat.id : user.id, ids, !unpin, -1, 0, false, null);
+                getMessagesStorage().updatePinnedMessages(dialogId, ids, !unpin, -1, 0, false, null);
                 TLRPC.Updates updates = (TLRPC.Updates) response;
                 processUpdates(updates, false);
             }
@@ -10894,6 +10905,28 @@ public class MessagesController extends BaseController implements NotificationCe
         });
     }
 
+    static boolean shouldSuppressPromoDialog(TLRPC.TL_help_promoData res, boolean hideSponsored) {
+        return hideSponsored && res != null && res.proxy;
+    }
+
+    public void clearSponsoredMessagesCache() {
+        sponsoredMessages.clear();
+    }
+
+    public void clearProxyPromoDialog() {
+        if (promoDialogType == PROMO_TYPE_PROXY) {
+            promoDialogId = 0;
+            promoDialogType = 0;
+            proxyDialogAddress = null;
+            getGlobalMainSettings().edit()
+                    .putLong("proxy_dialog", 0)
+                    .remove("proxyDialogAddress")
+                    .remove("promo_dialog_type")
+                    .commit();
+            AndroidUtilities.runOnUIThread(this::removePromoDialog);
+        }
+    }
+
     public void checkPromoInfo(final boolean reset) {
         Utilities.stageQueue.postRunnable(() -> checkPromoInfoInternal(reset));
     }
@@ -10933,6 +10966,22 @@ public class MessagesController extends BaseController implements NotificationCe
                 TLRPC.TL_help_promoDataEmpty res = (TLRPC.TL_help_promoDataEmpty) response;
                 nextPromoInfoCheckTime = res.expires;
                 noDialog = true;
+            } else if (response instanceof TLRPC.TL_help_promoData && shouldSuppressPromoDialog((TLRPC.TL_help_promoData) response, NekoConfig.shouldHideSponsored())) {
+                TLRPC.TL_help_promoData res = (TLRPC.TL_help_promoData) response;
+                nextPromoInfoCheckTime = res.expires;
+                noDialog = true;
+                AndroidUtilities.runOnUIThread(() -> {
+                    lastCheckPromoInfoTime = getConnectionsManager().getCurrentTime();
+                    pendingSuggestions = new HashSet<>(res.pending_suggestions);
+                    dismissedSuggestions = new HashSet<>(res.dismissed_suggestions);
+                    customPendingSuggestion = res.custom_pending_suggestion;
+                    getNotificationCenter().postNotificationName(NotificationCenter.newSuggestionsAvailable);
+
+                    SharedPreferences.Editor editor1 = mainPreferences.edit();
+                    editor1.putStringSet("pendingSuggestions", pendingSuggestions);
+                    editor1.putStringSet("dismissedSuggestions", dismissedSuggestions);
+                    editor1.commit();
+                });
             } else if (response instanceof TLRPC.TL_help_promoData) {
                 TLRPC.TL_help_promoData res = (TLRPC.TL_help_promoData) response;
 
@@ -11173,7 +11222,8 @@ public class MessagesController extends BaseController implements NotificationCe
             }
             if (noDialog) {
                 promoDialogId = 0;
-                getGlobalMainSettings().edit().putLong("proxy_dialog", promoDialogId).remove("proxyDialogAddress").putInt("nextPromoInfoCheckTime", nextPromoInfoCheckTime).commit();
+                promoDialogType = 0;
+                getGlobalMainSettings().edit().putLong("proxy_dialog", promoDialogId).remove("proxyDialogAddress").remove("promo_dialog_type").putInt("nextPromoInfoCheckTime", nextPromoInfoCheckTime).commit();
                 checkingPromoInfoRequestId = 0;
                 checkingPromoInfo = false;
                 AndroidUtilities.runOnUIThread(this::removePromoDialog);
@@ -19619,7 +19669,11 @@ public class MessagesController extends BaseController implements NotificationCe
                 getMessagesStorage().updatePinnedMessages(-update.channel_id, update.messages, update.pinned, -1, 0, false, null);
             } else if (baseUpdate instanceof TL_update.TL_updatePinnedMessages) {
                 TL_update.TL_updatePinnedMessages update = (TL_update.TL_updatePinnedMessages) baseUpdate;
-                getMessagesStorage().updatePinnedMessages(MessageObject.getPeerId(update.peer), update.messages, update.pinned, -1, 0, false, null);
+                long peerId = MessageObject.getPeerId(update.peer);
+                if (BuildVars.LOGS_ENABLED) {
+                    FileLog.d("PinDebug: TL_updatePinnedMessages peer=" + peerId + " messages=" + update.messages + " pinned=" + update.pinned);
+                }
+                getMessagesStorage().updatePinnedMessages(peerId, update.messages, update.pinned, -1, 0, false, null);
             } else if (baseUpdate instanceof TL_update.TL_updateMessageWidgetData) {
                 // The bot edited a widget's state (widget-sandbox docs/sdk-v1.md §5.11): kept with the message, given
                 // to the live widget.
@@ -21741,6 +21795,9 @@ public class MessagesController extends BaseController implements NotificationCe
     }
 
     public SponsoredMessagesInfo getSponsoredMessages(long dialogId) {
+        if (NekoConfig.shouldHideSponsored()) {
+            return null;
+        }
         SponsoredMessagesInfo info = sponsoredMessages.get(dialogId);
         if (info != null && (info.loading || Math.abs(SystemClock.elapsedRealtime() - info.loadTime) <= 5 * 60 * 1000)) {
             return info;

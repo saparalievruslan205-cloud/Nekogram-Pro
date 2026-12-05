@@ -75,6 +75,8 @@ import org.telegram.ui.Stories.DarkThemeResourceProvider;
 import java.util.ArrayList;
 import java.util.Objects;
 
+import tw.nekomimi.nekogram.NekoConfig;
+
 public class VideoAds {
 
     private final int currentAccount;
@@ -180,6 +182,9 @@ public static VideoAds make(
         this.bulletinFactory = bulletinFactory;
         this.lastTime = System.currentTimeMillis();
         this.first = true;
+        if (NekoConfig.shouldHideSponsored()) {
+            return;
+        }
         if (cache.loaded) {
             start_delay = cache.startDelay;
             between_delay = cache.betweenDelay;
@@ -196,6 +201,9 @@ public static VideoAds make(
     private void load() {
         if (loading || loaded) return;
 
+        if (NekoConfig.shouldHideSponsored()) {
+            return;
+        }
         if (UserConfig.getInstance(currentAccount).isPremium() && MessagesController.getInstance(currentAccount).isSponsoredDisabled()) {
             return;
         }

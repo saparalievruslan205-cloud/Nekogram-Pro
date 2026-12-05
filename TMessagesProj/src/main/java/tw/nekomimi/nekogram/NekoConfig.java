@@ -99,6 +99,7 @@ public class NekoConfig {
     public static boolean hideBottomNavigationBar = false;
     public static boolean hideChannelBottomButtons = false;
     public static boolean hideKeyboardOnChatScroll = false;
+    public static boolean hideSponsored = true;
     public static boolean hideStories = false;
     public static boolean hideTimeOnSticker = false;
     public static boolean ignoreBlocked = false;
@@ -203,6 +204,7 @@ public class NekoConfig {
             hideBottomNavigationBar = preferences.getBoolean("hideBottomNavigationBar", false);
             hideChannelBottomButtons = preferences.getBoolean("hideChannelBottomButtons", false);
             hideKeyboardOnChatScroll = preferences.getBoolean("hideKeyboardOnChatScroll", false);
+            hideSponsored = preferences.getBoolean("hideSponsored", true);
             hideStories = preferences.getBoolean("hideStories", false);
             hideTimeOnSticker = preferences.getBoolean("hideTimeOnSticker", false);
             ignoreBlocked = preferences.getBoolean("ignoreBlocked2", false);
@@ -361,6 +363,9 @@ public class NekoConfig {
         }
         if (preferences.contains("hideKeyboardOnChatScroll")) {
             object.addProperty("hideKeyboardOnChatScroll", preferences.getBoolean("hideKeyboardOnChatScroll", false));
+        }
+        if (preferences.contains("hideSponsored")) {
+            object.addProperty("hideSponsored", preferences.getBoolean("hideSponsored", true));
         }
         if (preferences.contains("hideStories")) {
             object.addProperty("hideStories", preferences.getBoolean("hideStories", false));
@@ -618,6 +623,9 @@ public class NekoConfig {
         }
         if (object.has("hideKeyboardOnChatScroll")) {
             editor.putBoolean("hideKeyboardOnChatScroll", object.get("hideKeyboardOnChatScroll").getAsBoolean());
+        }
+        if (object.has("hideSponsored")) {
+            editor.putBoolean("hideSponsored", object.get("hideSponsored").getAsBoolean());
         }
         if (object.has("hideStories")) {
             editor.putBoolean("hideStories", object.get("hideStories").getAsBoolean());
@@ -940,6 +948,15 @@ public class NekoConfig {
     public static void toggleHideKeyboardOnChatScroll() {
         hideKeyboardOnChatScroll = !hideKeyboardOnChatScroll;
         preferences.edit().putBoolean("hideKeyboardOnChatScroll", hideKeyboardOnChatScroll).apply();
+    }
+
+    public static boolean shouldHideSponsored() {
+        return hideSponsored;
+    }
+
+    public static void toggleHideSponsored() {
+        hideSponsored = !hideSponsored;
+        preferences.edit().putBoolean("hideSponsored", hideSponsored).apply();
     }
 
     public static void toggleHideStories() {
