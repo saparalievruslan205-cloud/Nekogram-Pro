@@ -41,6 +41,7 @@ import android.hardware.Camera;
 import android.media.MediaMetadataRetriever;
 import android.net.Uri;
 import android.os.Build;
+import android.os.SystemClock;
 import android.provider.MediaStore;
 import android.provider.Settings;
 import android.text.Spannable;
@@ -241,6 +242,9 @@ public class ChatAttachAlertPhotoLayout extends ChatAttachAlert.AttachAlertLayou
     private ArrayList<MediaController.AlbumEntry> pagedAlbumEntries;
     private ArrayList<AlbumButton> pagedAlbumButtons;
     private int galleryIndexGeneration;
+    private long galleryLoadStartMs;
+    private boolean loggedFirstIndexReady;
+    private boolean loggedFirstPageReady;
     private Runnable pendingGalleryRefresh;
     private int viewerWindowStart;
     private int viewerWindowCameraCount;
@@ -254,6 +258,10 @@ public class ChatAttachAlertPhotoLayout extends ChatAttachAlert.AttachAlertLayou
 
         @Override
         public void onPageReady() {
+            if (BuildVars.LOGS_ENABLED && !loggedFirstPageReady && galleryLoadStartMs > 0) {
+                loggedFirstPageReady = true;
+                FileLog.d("GalleryPerf: first onPageReady elapsed=" + (SystemClock.elapsedRealtime() - galleryLoadStartMs) + "ms");
+            }
             if (gridView != null && !parentAlert.destroyed) {
                 gridView.post(() -> {
                     if (!parentAlert.destroyed && adapter != null) {
@@ -759,7 +767,7 @@ public class ChatAttachAlertPhotoLayout extends ChatAttachAlert.AttachAlertLayou
             return (MediaController.PhotoEntry) cameraPhotos.get(position);
         }
         position -= cameraCount;
-        if (pagedGalleryIndex != null && selectedPagedAlbum != null) {
+        if (pagedGalleryIndex != null && !pagedGalleryIndex.isClosed() && selectedPagedAlbum != null) {
             int id = pagedGalleryIndex.getId(selectedPagedAlbum, position);
             Object selected = selectedPhotos.get(id);
             if (selected instanceof MediaController.PhotoEntry) {
@@ -774,7 +782,7 @@ public class ChatAttachAlertPhotoLayout extends ChatAttachAlert.AttachAlertLayou
     }
 
     private int getDisplayedPhotoCount() {
-        return pagedGalleryIndex != null && selectedPagedAlbum != null
+        return pagedGalleryIndex != null && !pagedGalleryIndex.isClosed() && selectedPagedAlbum != null
                 ? selectedPagedAlbum.size()
                 : selectedAlbumEntry == null ? 0 : selectedAlbumEntry.photos.size();
     }
@@ -790,7 +798,7 @@ public class ChatAttachAlertPhotoLayout extends ChatAttachAlert.AttachAlertLayou
             }
             PhotoAttachPhotoCell cell = (PhotoAttachPhotoCell) child;
             int position = (Integer) child.getTag();
-            if (pagedGalleryIndex != null && selectedPagedAlbum != null) {
+            if (pagedGalleryIndex != null && !pagedGalleryIndex.isClosed() && selectedPagedAlbum != null) {
                 MediaController.PhotoEntry entry = getPhotoEntryAtPosition(position);
                 if (entry != null && cell.getPhotoEntry() == null) {
                     bindVisiblePhotoCell(cell, entry, position);
@@ -2768,20 +2776,61 @@ public class ChatAttachAlertPhotoLayout extends ChatAttachAlert.AttachAlertLayou
     }
 
     public void loadGalleryPhotos() {
+        galleryLoadStartMs = SystemClock.elapsedRealtime();
+        loggedFirstIndexReady = false;
+        loggedFirstPageReady = false;
         loadPagedGalleryIndex();
-        MediaController.AlbumEntry albumEntry;
-        if (shouldLoadAllMedia()) {
-            albumEntry = MediaController.allMediaAlbumEntry;
-        } else {
-            albumEntry = MediaController.allPhotosAlbumEntry;
-        }
-        if (albumEntry == null) {
-            MediaController.loadGalleryPhotosAlbums(0);
-        }
     }
 
     private void loadPagedGalleryIndex() {
         loadPagedGalleryIndex(false);
+    }
+
+    private static boolean hasSamePrefixStableIds(PagedGalleryIndex oldIndex, PagedGalleryIndex.Album oldAlbum,
+                                                  PagedGalleryIndex newIndex, PagedGalleryIndex.Album newAlbum, int count) {
+        for (int i = 0; i < count; i++) {
+            if (oldIndex.getStableId(oldAlbum, i) != newIndex.getStableId(newAlbum, i)) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private boolean hasSameVisibleStableIds(PagedGalleryIndex oldIndex, PagedGalleryIndex.Album oldAlbum,
+                                            PagedGalleryIndex newIndex, PagedGalleryIndex.Album newAlbum) {
+        int size = oldAlbum.size();
+        if (size != newAlbum.size()) {
+            return false;
+        }
+        if (!hasSamePrefixStableIds(oldIndex, oldAlbum, newIndex, newAlbum, Math.min(size, 64))) {
+            return false;
+        }
+        if (gridView != null) {
+            int cameraCount = cameraPhotos.size();
+            for (int i = 0; i < gridView.getChildCount(); i++) {
+                View child = gridView.getChildAt(i);
+                if (!(child instanceof PhotoAttachPhotoCell) || !(child.getTag() instanceof Integer)) {
+                    continue;
+                }
+                int albumPos = (Integer) child.getTag() - cameraCount;
+                if (albumPos >= 0 && albumPos < size
+                        && oldIndex.getStableId(oldAlbum, albumPos) != newIndex.getStableId(newAlbum, albumPos)) {
+                    return false;
+                }
+            }
+        }
+        return true;
+    }
+
+    public static boolean shouldReloadOnIndexDidLoad(Object[] args, PagedGalleryIndex currentIndex) {
+        if (currentIndex == null) {
+            return false;
+        }
+        return args == null || args.length == 0 || args[0] != currentIndex;
+    }
+
+    public static boolean shouldReloadIndexOnInit(PagedGalleryIndex current) {
+        return current == null || current.isClosed();
     }
 
     private void loadPagedGalleryIndex(boolean reload) {
@@ -2797,15 +2846,29 @@ public class ChatAttachAlertPhotoLayout extends ChatAttachAlert.AttachAlertLayou
                     return;
                 }
                 if (index == null) {
+                    loading = false;
+                    if (progressView != null) {
+                        progressView.showTextView();
+                    }
                     return;
                 }
+                if (BuildVars.LOGS_ENABLED && !loggedFirstIndexReady && galleryLoadStartMs > 0) {
+                    loggedFirstIndexReady = true;
+                    FileLog.d("GalleryPerf: first onIndexReady elapsed=" + (SystemClock.elapsedRealtime() - galleryLoadStartMs)
+                            + "ms partial=" + index.isPartial() + " allMedia=" + index.getAllMedia().size());
+                }
+                if (pagedGalleryIndex == index && !reload) {
+                    return;
+                }
+                PagedGalleryIndex oldIndex = pagedGalleryIndex;
+                PagedGalleryIndex.Album oldAlbum = selectedPagedAlbum;
                 PagedGalleryIndex.Album indexedAlbum = shouldLoadAllMedia()
                         ? index.getAllMedia() : index.getAllPhotos();
-                boolean wasAllPhotos = pagedGalleryIndex != null && selectedPagedAlbum == pagedGalleryIndex.getAllPhotos();
-                boolean wasAllVideos = pagedGalleryIndex != null && selectedPagedAlbum == pagedGalleryIndex.getAllVideos();
-                int previousBucket = selectedPagedAlbum == null ? 0 : selectedPagedAlbum.bucketId;
-                if (pagedGalleryIndex != null && pagedGalleryIndex != index) {
-                    pagedGalleryIndex.removePageListener(pagedGalleryListener);
+                boolean wasAllPhotos = oldIndex != null && oldAlbum == oldIndex.getAllPhotos();
+                boolean wasAllVideos = oldIndex != null && oldAlbum == oldIndex.getAllVideos();
+                int previousBucket = oldAlbum == null ? 0 : oldAlbum.bucketId;
+                if (oldIndex != null && oldIndex != index) {
+                    oldIndex.removePageListener(pagedGalleryListener);
                 }
                 pagedGalleryIndex = index;
                 boolean allMedia = shouldLoadAllMedia();
@@ -2826,15 +2889,51 @@ public class ChatAttachAlertPhotoLayout extends ChatAttachAlert.AttachAlertLayou
                     selectedIndex = dropDownPagedAlbums.indexOf(selectedPagedAlbum);
                 }
                 selectedAlbumEntry = pagedAlbumEntries.get(Math.max(0, selectedIndex));
+                loading = false;
+                if (progressView != null) {
+                    progressView.showTextView();
+                }
+                if (BuildVars.LOGS_ENABLED && !loggedFirstPageReady && galleryLoadStartMs > 0
+                        && selectedPagedAlbum != null && selectedPagedAlbum.size() > 0
+                        && index.getCachedPhoto(selectedPagedAlbum, 0) != null) {
+                    loggedFirstPageReady = true;
+                    FileLog.d("GalleryPerf: first thumbnail ready (cached) elapsed="
+                            + (SystemClock.elapsedRealtime() - galleryLoadStartMs)
+                            + "ms partial=" + index.isPartial());
+                }
                 if (adapter != null) {
-                    adapter.notifyDataSetChanged();
-                    cameraAttachAdapter.notifyDataSetChanged();
-                    updateAlbumsDropDown();
+                    boolean sameBucket = oldIndex != null && oldIndex != index && oldAlbum != null && selectedPagedAlbum != null
+                            && oldAlbum.bucketId == selectedPagedAlbum.bucketId && oldAlbum.videoOnly == selectedPagedAlbum.videoOnly;
+                    int oldSize = oldAlbum == null ? 0 : oldAlbum.size();
+                    int newSize = selectedPagedAlbum == null ? 0 : selectedPagedAlbum.size();
+                    if (sameBucket && hasSameVisibleStableIds(oldIndex, oldAlbum, index, selectedPagedAlbum)) {
+                        updateAlbumsDropDown();
+                        if (gridView != null) {
+                            gridView.post(ChatAttachAlertPhotoLayout.this::requestVisibleGalleryPages);
+                        }
+                    } else if (sameBucket && oldSize > 0 && oldSize < newSize && oldSize <= 512
+                            && hasSamePrefixStableIds(oldIndex, oldAlbum, index, selectedPagedAlbum, oldSize)) {
+                        adapter.notifyTailRangeInserted(oldSize, newSize);
+                        cameraAttachAdapter.notifyTailRangeInserted(oldSize, newSize);
+                        updateAlbumsDropDown();
+                        if (gridView != null) {
+                            gridView.post(ChatAttachAlertPhotoLayout.this::requestVisibleGalleryPages);
+                        }
+                    } else {
+                        adapter.notifyDataSetChanged();
+                        cameraAttachAdapter.notifyDataSetChanged();
+                        updateAlbumsDropDown();
+                    }
                 }
             }
 
             @Override
             public void onPageReady() {
+            }
+
+            @Override
+            public boolean isGalleryVisible() {
+                return !parentAlert.destroyed && parentAlert.isShowing() && !isHidden;
             }
         };
         PagedGalleryIndex.requestShared(getContext(), pendingIndexListener);
@@ -4070,6 +4169,14 @@ public class ChatAttachAlertPhotoLayout extends ChatAttachAlert.AttachAlertLayou
             cameraView.setAlpha(mediaEnabled ? 1.0f : 0.2f);
             cameraView.setEnabled(mediaEnabled);
         }
+        boolean needReloadPagedIndex = shouldReloadIndexOnInit(pagedGalleryIndex);
+        if (pagedGalleryIndex != null && pagedGalleryIndex.isClosed()) {
+            pagedGalleryIndex.removePageListener(pagedGalleryListener);
+            pagedGalleryIndex = null;
+            selectedPagedAlbum = null;
+            dropDownPagedAlbums = null;
+            pagedAlbumEntries = null;
+        }
         if ((parentAlert.baseFragment instanceof ChatActivity || parentAlert.getChat() != null) && parentAlert.avatarPicker == 0) {
             galleryAlbumEntry = MediaController.allMediaAlbumEntry;
             if (mediaEnabled) {
@@ -4119,8 +4226,20 @@ public class ChatAttachAlertPhotoLayout extends ChatAttachAlert.AttachAlertLayou
             if (progressView != null) {
                 progressView.showTextView();
             }
+        } else if (needReloadPagedIndex) {
+            loading = true;
+            if (progressView != null && mediaEnabled && !noGalleryPermissions) {
+                progressView.showProgress();
+            }
         }
         updateAlbumsDropDown();
+        if (needReloadPagedIndex) {
+            if (adapter != null) {
+                adapter.notifyDataSetChanged();
+                cameraAttachAdapter.notifyDataSetChanged();
+            }
+            loadGalleryPhotos();
+        }
     }
 
     @Override
@@ -4216,8 +4335,36 @@ public class ChatAttachAlertPhotoLayout extends ChatAttachAlert.AttachAlertLayou
     @Override
     public void onShown() {
         isHidden = false;
-        // Recover collection-only or missed background notifications without a full scan.
-        PagedGalleryIndex.onGalleryChanged(getContext());
+        if (shouldReloadIndexOnInit(pagedGalleryIndex)) {
+            if (pagedGalleryIndex != null && pagedGalleryIndex.isClosed()) {
+                pagedGalleryIndex.removePageListener(pagedGalleryListener);
+                pagedGalleryIndex = null;
+                selectedPagedAlbum = null;
+                dropDownPagedAlbums = null;
+                pagedAlbumEntries = null;
+                galleryAlbumEntry = null;
+                selectedAlbumEntry = null;
+                loading = true;
+                if (progressView != null && mediaEnabled && !noGalleryPermissions) {
+                    progressView.showProgress();
+                }
+                if (adapter != null) {
+                    adapter.notifyDataSetChanged();
+                    cameraAttachAdapter.notifyDataSetChanged();
+                }
+                updateAlbumsDropDown();
+                loadGalleryPhotos();
+            } else if (!PagedGalleryIndex.isSharedRefreshPending()) {
+                loading = true;
+                if (progressView != null && mediaEnabled && !noGalleryPermissions) {
+                    progressView.showProgress();
+                }
+                loadGalleryPhotos();
+            }
+        } else {
+            // Recover collection-only or missed background notifications without a full scan.
+            PagedGalleryIndex.onGalleryChanged(getContext());
+        }
         if (cameraView != null) {
             cameraView.setVisibility(VISIBLE);
         }
@@ -4677,7 +4824,7 @@ public class ChatAttachAlertPhotoLayout extends ChatAttachAlert.AttachAlertLayou
             return;
         }
         if (id == NotificationCenter.pagedGalleryIndexDidLoad) {
-            if (pagedGalleryIndex != null && !parentAlert.destroyed) {
+            if (shouldReloadOnIndexDidLoad(args, pagedGalleryIndex) && !parentAlert.destroyed) {
                 loadPagedGalleryIndex(true);
             }
             return;
@@ -4766,6 +4913,25 @@ public class ChatAttachAlertPhotoLayout extends ChatAttachAlert.AttachAlertLayou
             }
         }
 
+        public void notifyTailRangeInserted(int oldAlbumSize, int newAlbumSize) {
+            int added = newAlbumSize - oldAlbumSize;
+            if (added <= 0) {
+                return;
+            }
+            boolean hadCameraSpaceRow = hasCameraSpaceRow;
+            int oldItemsCount = itemsCount;
+            int newItemsCount = getItemCount();
+            if (hadCameraSpaceRow != hasCameraSpaceRow || newItemsCount != oldItemsCount + added) {
+                notifyDataSetChanged();
+                return;
+            }
+            int insertPos = photosStartRow + cameraPhotos.size() + oldAlbumSize;
+            if (hasCameraSpaceRow && insertPos >= itemsPerRow) {
+                insertPos++;
+            }
+            notifyItemRangeInserted(insertPos, added);
+        }
+
         @Override
         public long getItemId(int position) {
             if (getItemViewType(position) != 0) {
@@ -4785,7 +4951,7 @@ public class ChatAttachAlertPhotoLayout extends ChatAttachAlert.AttachAlertLayou
                 return position;
             }
             int albumPosition = photoPosition - cameraPhotos.size();
-            if (pagedGalleryIndex != null && selectedPagedAlbum != null
+            if (pagedGalleryIndex != null && !pagedGalleryIndex.isClosed() && selectedPagedAlbum != null
                     && albumPosition >= 0 && albumPosition < selectedPagedAlbum.size()) {
                 return pagedGalleryIndex.getStableId(selectedPagedAlbum, albumPosition);
             }

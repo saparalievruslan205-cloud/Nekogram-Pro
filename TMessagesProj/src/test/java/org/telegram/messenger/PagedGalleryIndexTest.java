@@ -1,12 +1,15 @@
 package org.telegram.messenger;
 
 import android.app.Application;
+import android.content.ComponentCallbacks2;
 import android.content.ContentProvider;
 import android.content.ContentValues;
 import android.content.Context;
+import android.database.AbstractCursor;
 import android.database.Cursor;
 import android.database.MatrixCursor;
 import android.net.Uri;
+import android.os.CancellationSignal;
 import android.os.Handler;
 import android.os.Looper;
 import android.util.SparseIntArray;
@@ -38,7 +41,9 @@ import static org.junit.Assert.*;
 import static org.robolectric.Shadows.shadowOf;
 
 @RunWith(RobolectricTestRunner.class)
-@Config(sdk = 29, manifest = Config.NONE, application = Application.class)
+@Config(sdk = 29, manifest = Config.NONE, application = Application.class, shadows = {
+        org.telegram.ui.Components.MediaPreviewLifecycleTest.ShadowLocaleController.class
+})
 public class PagedGalleryIndexTest {
     private Context context;
 
@@ -56,7 +61,9 @@ public class PagedGalleryIndexTest {
         invoke(null, "unregisterMediaStoreObserver");
         setStatic("sharedIndex", null);
         setStatic("sharedSignal", null);
+        setStatic("quickSignal", null);
         setStatic("sharedDirty", false);
+        setStatic("needsIncrementalSync", false);
         setStatic("sharedIndexGeneration", -1L);
         setStatic("pendingMediaStoreChange", null);
         MediaController.allMediaAlbums.clear();
@@ -64,6 +71,9 @@ public class PagedGalleryIndexTest {
         MediaController.allMediaAlbumEntry = null;
         MediaController.allPhotosAlbumEntry = null;
         MediaController.allVideosAlbumEntry = null;
+        NotificationCenter center = NotificationCenter.getGlobalInstance();
+        field(center, "postponeCallbackList", ArrayList.class).clear();
+        setField(center, "animationInProgressCount", 0);
     }
 
     @Test
@@ -498,22 +508,170 @@ public class PagedGalleryIndexTest {
     }
 
     @Test
-    public void observerRegistersOnRequestSharedAndUnregistersWhenLastListenerLeaves() throws Exception {
+    public void closingAndReopeningWithoutChangesReusesSharedIndexWithoutRebuild() throws Exception {
         PagedGalleryIndex existing = index(entry(10, false));
         setStatic("sharedIndex", existing);
-        PagedGalleryIndex.Listener listener = new PagedGalleryIndex.Listener() {
-            @Override public void onIndexReady(PagedGalleryIndex index) { }
+        TestProvider provider = new TestProvider();
+        ShadowContentResolver.registerProviderInternal("media", provider);
+
+        AtomicReference<PagedGalleryIndex> firstReceived = new AtomicReference<>();
+        PagedGalleryIndex.Listener listener1 = new PagedGalleryIndex.Listener() {
+            @Override public void onIndexReady(PagedGalleryIndex index) { firstReceived.set(index); }
             @Override public void onPageReady() { }
         };
         assertNull(field(null, "mediaStoreObserver", Object.class));
-        PagedGalleryIndex.requestShared(context, listener);
+        PagedGalleryIndex.requestShared(context, listener1);
+        assertSame(existing, firstReceived.get());
         assertNotNull(field(null, "mediaStoreObserver", Object.class));
         assertTrue(PagedGalleryIndex.isSharedIndexActive());
 
-        PagedGalleryIndex.removeSharedListener(listener);
-        assertNull(field(null, "mediaStoreObserver", Object.class));
-        assertFalse(PagedGalleryIndex.isSharedIndexActive());
-        assertTrue(field(null, "sharedDirty", Boolean.class));
+        // Closing the picker keeps the lightweight visual observer and clean sharedIndex.
+        PagedGalleryIndex.removeSharedListener(listener1);
+        assertNotNull(field(null, "mediaStoreObserver", Object.class));
+        assertTrue(PagedGalleryIndex.isSharedIndexActive());
+        assertFalse(field(null, "sharedDirty", Boolean.class));
+
+        // Reopening without changes delivers the exact same sharedIndex with zero MediaStore queries.
+        AtomicReference<PagedGalleryIndex> secondReceived = new AtomicReference<>();
+        PagedGalleryIndex.Listener listener2 = new PagedGalleryIndex.Listener() {
+            @Override public void onIndexReady(PagedGalleryIndex index) { secondReceived.set(index); }
+            @Override public void onPageReady() { }
+        };
+        PagedGalleryIndex.requestShared(context, listener2);
+        assertSame(existing, secondReceived.get());
+        assertNull(field(null, "sharedSignal", Object.class));
+        assertNull(field(null, "quickSignal", Object.class));
+        assertEquals(0, provider.queries.get());
+        PagedGalleryIndex.removeSharedListener(listener2);
+    }
+
+    @Test
+    public void pageRequestDoesNotWaitForBlockedIndexBuildQueue() throws Exception {
+        MediaController.PhotoEntry first = entry(10, false);
+        PagedGalleryIndex existing = index(first);
+        field(existing, "cache", LinkedHashMap.class).clear();
+
+        TestProvider provider = new TestProvider();
+        provider.cursor = new MatrixCursor(new String[]{"_id", "media_type", "bucket_id", "_data", "date_added", "datetaken", "orientation", "duration", "width", "height", "_size", "bucket_display_name", "volume_name"});
+        provider.cursor.addRow(new Object[]{10, 1, 7, "/media/10", 10, 0, 0, 0, 1, 1, 10, "Camera", "external_primary"});
+        ShadowContentResolver.registerProviderInternal("media", provider);
+
+        DispatchQueue buildQueue = field(null, "indexBuildQueue", DispatchQueue.class);
+        CountDownLatch buildStarted = new CountDownLatch(1);
+        CountDownLatch releaseBuild = new CountDownLatch(1);
+        buildQueue.postRunnable(() -> {
+            buildStarted.countDown();
+            try {
+                releaseBuild.await(5, TimeUnit.SECONDS);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+        });
+        assertTrue("indexBuildQueue did not start blocking task", buildStarted.await(5, TimeUnit.SECONDS));
+
+        try {
+            CountDownLatch pageReady = new CountDownLatch(1);
+            assertNull(existing.getPhoto(existing.getAllMedia(), 0, new PagedGalleryIndex.Listener() {
+                @Override public void onIndexReady(PagedGalleryIndex index) { }
+                @Override public void onPageReady() { pageReady.countDown(); }
+            }));
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+            while (pageReady.getCount() > 0 && System.nanoTime() < deadline) {
+                shadowOf(Looper.getMainLooper()).idle();
+                Thread.sleep(10);
+            }
+            assertEquals("Page request must finish while indexBuildQueue is blocked", 0, pageReady.getCount());
+            assertNotNull(existing.getCachedPhoto(existing.getAllMedia(), 0));
+        } finally {
+            releaseBuild.countDown();
+        }
+    }
+
+    @Test
+    public void legacyGalleryLoaderIsBoundedAndSkippedByCheckGalleryWhenPagedActive() throws Exception {
+        assertEquals(1000, MediaController.MAX_GALLERY_ENTRIES_PER_TYPE);
+
+        // Verify updateGalleryEntry trims legacy albums to MAX_GALLERY_ENTRIES_PER_TYPE (*2 for allMedia).
+        MediaController.AlbumEntry allMedia = new MediaController.AlbumEntry(0, "All Media", null);
+        MediaController.AlbumEntry allPhotos = new MediaController.AlbumEntry(0, "All Photos", null);
+        for (int i = 1; i <= MediaController.MAX_GALLERY_ENTRIES_PER_TYPE + 50; i++) {
+            MediaController.PhotoEntry e = entry(i, false);
+            allMedia.addPhoto(e);
+            allPhotos.addPhoto(e);
+        }
+        MediaController.allMediaAlbumEntry = allMedia;
+        MediaController.allPhotosAlbumEntry = allPhotos;
+        MediaController.allMediaAlbums.add(allMedia);
+        MediaController.allPhotoAlbums.add(allPhotos);
+
+        MediaController.updateGalleryEntry(entry(99999, false));
+        assertTrue(MediaController.allPhotosAlbumEntry.photos.size() <= MediaController.MAX_GALLERY_ENTRIES_PER_TYPE);
+        assertTrue(MediaController.allMediaAlbumEntry.photos.size() <= MediaController.MAX_GALLERY_ENTRIES_PER_TYPE * 2);
+
+        // Verify checkGallery skips legacy MediaStore scan when paged index is active.
+        PagedGalleryIndex existing = index(entry(10, false));
+        setStatic("sharedIndex", existing);
+        invoke(null, "registerMediaStoreObserver", context);
+        TestProvider provider = new TestProvider();
+        ShadowContentResolver.registerProviderInternal("media", provider);
+
+        MediaController.checkGallery();
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(3));
+        drainProviderQueue();
+        assertEquals(0, provider.queries.get());
+        assertTrue(field(null, "needsIncrementalSync", Boolean.class));
+    }
+
+    @Test
+    public void stableIdWithoutAllocationMatchesLegacyFnvHashAndMatchesRecentEntries() throws Exception {
+        MediaController.PhotoEntry e1 = entry(123456, false);
+        MediaController.PhotoEntry e2 = entry(0, true);
+        MediaController.PhotoEntry e3 = entry(Integer.MAX_VALUE, false);
+        PagedGalleryIndex idx = index(e1, e2, e3);
+        int[] testIds = {123456, 0, Integer.MAX_VALUE, -1, Integer.MIN_VALUE};
+        for (int id : testIds) {
+            String key = "external_primary\u0000" + id;
+            long expected = 0xcbf29ce484222325L;
+            for (int i = 0; i < key.length(); i++) {
+                expected ^= key.charAt(i);
+                expected *= 0x100000001b3L;
+            }
+            expected |= Long.MIN_VALUE;
+            assertEquals(expected, PagedGalleryIndex.computeStableId("external_primary", id));
+        }
+        assertEquals(PagedGalleryIndex.computeStableId("external_primary", 123456), idx.getStableId(idx.getAllMedia(), 0));
+        assertEquals(PagedGalleryIndex.computeStableId("external_primary", 0), idx.getStableId(idx.getAllMedia(), 1));
+        assertEquals(PagedGalleryIndex.computeStableId("external_primary", Integer.MAX_VALUE), idx.getStableId(idx.getAllMedia(), 2));
+    }
+
+    @Test
+    public void buildSortsUnsortedRowsInJavaFetchesAlbumCoversAndAdoptsCache() throws Exception {
+        TestProvider provider = new TestProvider();
+        provider.syntheticRowCount = 500;
+        provider.syntheticUnsorted = true;
+        ShadowContentResolver.registerProviderInternal("media", provider);
+
+        PagedGalleryIndex quick = (PagedGalleryIndex) invoke(null, "buildQuick", context, new CancellationSignal(), 50);
+        assertNotNull(quick);
+        assertTrue(quick.isPartial());
+        assertEquals(50, quick.getAllMedia().size());
+        assertNotNull(quick.getCachedPhoto(quick.getAllMedia(), 0));
+
+        PagedGalleryIndex full = (PagedGalleryIndex) invoke(null, "build", context, new CancellationSignal());
+        assertNotNull(full);
+        assertFalse(full.isPartial());
+        assertEquals(500, full.getAllMedia().size());
+        assertEquals(500, full.getId(full.getAllMedia(), 0));
+        assertEquals(1, full.getId(full.getAllMedia(), 499));
+        assertNotNull(full.getAllMedia().coverPhoto);
+        assertNotNull(full.findAlbum(100, false).coverPhoto);
+        assertEquals("Album_100", full.findAlbum(100, false).name);
+
+        // Cache adoption transfers preloaded quick entries into the full index.
+        MediaController.PhotoEntry cachedFromQuick = quick.getCachedPhoto(quick.getAllMedia(), 25);
+        assertNotNull(cachedFromQuick);
+        full.adoptCachedEntries(quick);
+        assertSame(cachedFromQuick, full.getCachedPhoto(full.getAllMedia(), 25));
     }
 
     @Test
@@ -567,6 +725,365 @@ public class PagedGalleryIndexTest {
         String sqlWithVol = PagedGalleryIndex.buildPageSelection(ids, volumeTable, volumeIndices, positions, true, argsWithVol);
         assertEquals("(_id IN (?,?) AND volume_name = ?) OR (_id IN (?) AND volume_name = ?)", sqlWithVol);
         assertEquals(Arrays.asList("10", "20", "external_primary", "30", "abcd-1234"), argsWithVol);
+    }
+
+    @Test
+    public void buildIndex350kDescendingIdsBenchmark() throws Exception {
+        final int totalRows = 350_000;
+        TestProvider provider = new TestProvider();
+        provider.syntheticRowCount = totalRows;
+        ShadowContentResolver.registerProviderInternal("media", provider);
+
+        CancellationSignal signal = new CancellationSignal();
+        long startNs = System.nanoTime();
+        PagedGalleryIndex built = (PagedGalleryIndex) invoke(null, "build", context, signal);
+        long elapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startNs);
+        System.out.println("GALLERY_BENCHMARK_350K_MS=" + elapsedMs);
+
+        assertNotNull(built);
+        assertEquals(totalRows, built.getAllMedia().size());
+        assertEquals(totalRows, built.getId(built.getAllMedia(), 0));
+        assertEquals(1, built.getId(built.getAllMedia(), totalRows - 1));
+        assertNotNull(built.getAllMedia().coverPhoto);
+        assertEquals("Album_100", built.findAlbum(100, false).name);
+        assertTrue("350k index build should complete without O(n^2) blowup (took " + elapsedMs + "ms)", elapsedMs < 5000);
+
+        provider.syntheticUnsorted = true;
+        long unsortedStartNs = System.nanoTime();
+        PagedGalleryIndex unsortedBuilt = (PagedGalleryIndex) invoke(null, "build", context, new CancellationSignal());
+        long unsortedElapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - unsortedStartNs);
+        System.out.println("GALLERY_BENCHMARK_350K_UNSORTED_MS=" + unsortedElapsedMs);
+        assertNotNull(unsortedBuilt);
+        assertEquals(totalRows, unsortedBuilt.getAllMedia().size());
+        assertEquals(totalRows, unsortedBuilt.getId(unsortedBuilt.getAllMedia(), 0));
+        assertEquals(1, unsortedBuilt.getId(unsortedBuilt.getAllMedia(), totalRows - 1));
+        assertTrue("350k unsorted Java-sorted build should stay fast (took " + unsortedElapsedMs + "ms)", unsortedElapsedMs < 5000);
+    }
+
+    @Test
+    public void coldRequestSharedDeliversQuickPreviewBeforeFullBuildCompletes() throws Exception {
+        TestProvider provider = new TestProvider();
+        provider.syntheticRowCount = 500;
+        provider.blockFullBuildEntered = new CountDownLatch(1);
+        provider.blockFullBuildRelease = new CountDownLatch(1);
+        ShadowContentResolver.registerProviderInternal("media", provider);
+
+        ArrayList<PagedGalleryIndex> received = new ArrayList<>();
+        CountDownLatch quickReady = new CountDownLatch(1);
+        CountDownLatch fullReady = new CountDownLatch(1);
+        AtomicReference<Object[]> indexDidLoadArgs = new AtomicReference<>();
+        NotificationCenter.NotificationCenterDelegate indexLoadedObserver = (id, account, args) -> indexDidLoadArgs.set(args);
+        NotificationCenter.getGlobalInstance().addObserver(indexLoadedObserver, NotificationCenter.pagedGalleryIndexDidLoad);
+        PagedGalleryIndex.Listener listener = new PagedGalleryIndex.Listener() {
+            @Override
+            public void onIndexReady(PagedGalleryIndex index) {
+                if (index == null) return;
+                received.add(index);
+                if (index.isPartial()) {
+                    quickReady.countDown();
+                } else {
+                    fullReady.countDown();
+                }
+            }
+
+            @Override
+            public void onPageReady() {
+            }
+        };
+
+        PagedGalleryIndex.requestShared(context, listener);
+        try {
+            assertTrue("Full build should start in background", provider.blockFullBuildEntered.await(5, TimeUnit.SECONDS));
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+            while (quickReady.getCount() > 0 && System.nanoTime() < deadline) {
+                shadowOf(Looper.getMainLooper()).idle();
+                Thread.sleep(10);
+            }
+            assertEquals("Quick preview must arrive while full build is still blocked", 0, quickReady.getCount());
+            PagedGalleryIndex quick = received.get(0);
+            assertTrue(quick.isPartial());
+            assertEquals(300, quick.getAllMedia().size());
+            MediaController.PhotoEntry quickEntry = quick.getCachedPhoto(quick.getAllMedia(), 10);
+            assertNotNull(quickEntry);
+
+            provider.blockFullBuildRelease.countDown();
+            deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+            while (fullReady.getCount() > 0 && System.nanoTime() < deadline) {
+                shadowOf(Looper.getMainLooper()).idle();
+                Thread.sleep(10);
+            }
+            assertEquals("Full index must arrive after unblocking", 0, fullReady.getCount());
+            assertEquals("Listener must receive partial once and full once", 2, received.size());
+            PagedGalleryIndex full = received.get(1);
+            assertFalse(full.isPartial());
+            assertEquals(500, full.getAllMedia().size());
+            assertSame("Full index must adopt cached entries from quick preview", quickEntry, full.getCachedPhoto(full.getAllMedia(), 10));
+
+            Object[] notified = indexDidLoadArgs.get();
+            assertNotNull("pagedGalleryIndexDidLoad must be posted when upgrading from quick index", notified);
+            assertTrue(notified.length > 0);
+            assertSame(full, notified[0]);
+            assertFalse("Screen already showing full index must skip redundant reload",
+                    org.telegram.ui.Components.ChatAttachAlertPhotoLayout.shouldReloadOnIndexDidLoad(notified, full));
+            assertTrue("Screen showing an older index must still reload",
+                    org.telegram.ui.Components.ChatAttachAlertPhotoLayout.shouldReloadOnIndexDidLoad(notified, quick));
+            assertFalse(org.telegram.ui.Components.ChatAttachAlertPhotoLayout.shouldReloadOnIndexDidLoad(notified, null));
+        } finally {
+            provider.blockFullBuildRelease.countDown();
+            NotificationCenter.getGlobalInstance().removeObserver(indexLoadedObserver, NotificationCenter.pagedGalleryIndexDidLoad);
+            PagedGalleryIndex.removeSharedListener(listener);
+        }
+    }
+
+    @Test
+    public void onTrimMemoryBackgroundReleasesClosedIndexAndRebuildsOnNextRequest() throws Exception {
+        PagedGalleryIndex existing = index(entry(10, false));
+        setStatic("sharedIndex", existing);
+        PagedGalleryIndex.Listener initialListener = new PagedGalleryIndex.Listener() {
+            @Override public void onIndexReady(PagedGalleryIndex index) { }
+            @Override public void onPageReady() { }
+        };
+        PagedGalleryIndex.requestShared(context, initialListener);
+        PagedGalleryIndex.removeSharedListener(initialListener);
+        assertTrue(PagedGalleryIndex.isSharedIndexActive());
+
+        PagedGalleryIndex.onTrimMemory(ComponentCallbacks2.TRIM_MEMORY_BACKGROUND);
+        assertFalse(PagedGalleryIndex.isSharedIndexActive());
+        assertNull(field(null, "sharedIndex", Object.class));
+        assertNull(field(null, "mediaStoreObserver", Object.class));
+        assertTrue(field(existing, "closed", Boolean.class));
+
+        TestProvider provider = new TestProvider();
+        provider.syntheticRowCount = 20;
+        ShadowContentResolver.registerProviderInternal("media", provider);
+
+        AtomicReference<PagedGalleryIndex> rebuilt = new AtomicReference<>();
+        CountDownLatch fullReady = new CountDownLatch(1);
+        PagedGalleryIndex.Listener reopenListener = new PagedGalleryIndex.Listener() {
+            @Override
+            public void onIndexReady(PagedGalleryIndex index) {
+                if (index != null && !index.isPartial()) {
+                    rebuilt.set(index);
+                    fullReady.countDown();
+                }
+            }
+
+            @Override
+            public void onPageReady() {
+            }
+        };
+        PagedGalleryIndex.requestShared(context, reopenListener);
+        try {
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+            while (fullReady.getCount() > 0 && System.nanoTime() < deadline) {
+                shadowOf(Looper.getMainLooper()).idle();
+                Thread.sleep(10);
+            }
+            assertEquals("Index must rebuild after being released by onTrimMemory", 0, fullReady.getCount());
+            assertNotNull(rebuilt.get());
+            assertNotSame(existing, rebuilt.get());
+            assertEquals(20, rebuilt.get().getAllMedia().size());
+            assertTrue(PagedGalleryIndex.isSharedIndexActive());
+        } finally {
+            PagedGalleryIndex.removeSharedListener(reopenListener);
+        }
+    }
+
+    @Test
+    public void onTrimMemoryWhileGalleryOpenKeepsIndexAndTrimsCacheOnCritical() throws Exception {
+        MediaController.PhotoEntry[] entries = new MediaController.PhotoEntry[300];
+        for (int i = 0; i < entries.length; i++) {
+            entries[i] = entry(1000 - i, false);
+        }
+        PagedGalleryIndex existing = index(entries);
+        setStatic("sharedIndex", existing);
+        PagedGalleryIndex.Listener activeListener = new PagedGalleryIndex.Listener() {
+            @Override public void onIndexReady(PagedGalleryIndex index) { }
+            @Override public void onPageReady() { }
+        };
+        PagedGalleryIndex.requestShared(context, activeListener);
+        try {
+            PagedGalleryIndex.onTrimMemory(ComponentCallbacks2.TRIM_MEMORY_BACKGROUND);
+            assertTrue(PagedGalleryIndex.isSharedIndexActive());
+            assertSame(existing, field(null, "sharedIndex", Object.class));
+            assertFalse(field(existing, "closed", Boolean.class));
+            assertEquals(300, field(existing, "cache", LinkedHashMap.class).size());
+
+            PagedGalleryIndex.onTrimMemory(ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL);
+            assertTrue(PagedGalleryIndex.isSharedIndexActive());
+            assertSame(existing, field(null, "sharedIndex", Object.class));
+            assertFalse(field(existing, "closed", Boolean.class));
+            assertEquals(192, field(existing, "cache", LinkedHashMap.class).size());
+            // Access-order LRU: oldest entries (0..107) evicted, newest (108..299) kept.
+            assertNull(existing.getCachedPhoto(existing.getAllMedia(), 0));
+            assertNotNull(existing.getCachedPhoto(existing.getAllMedia(), 299));
+        } finally {
+            PagedGalleryIndex.removeSharedListener(activeListener);
+        }
+    }
+
+    @Test
+    public void onTrimMemoryUiHiddenDoesNotReleaseAnything() throws Exception {
+        PagedGalleryIndex existing = index(entry(10, false), entry(9, false));
+        setStatic("sharedIndex", existing);
+        PagedGalleryIndex.Listener listener = new PagedGalleryIndex.Listener() {
+            @Override public void onIndexReady(PagedGalleryIndex index) { }
+            @Override public void onPageReady() { }
+        };
+        PagedGalleryIndex.requestShared(context, listener);
+        PagedGalleryIndex.removeSharedListener(listener);
+
+        PagedGalleryIndex.onTrimMemory(ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN);
+        assertTrue(PagedGalleryIndex.isSharedIndexActive());
+        assertSame(existing, field(null, "sharedIndex", Object.class));
+        assertFalse(field(existing, "closed", Boolean.class));
+        assertEquals(2, field(existing, "cache", LinkedHashMap.class).size());
+    }
+
+    @Test
+    public void onTrimMemoryBackgroundReleasesIndexWhenOnlyHiddenListenerIsAttached() throws Exception {
+        PagedGalleryIndex existing = index(entry(10, false));
+        setStatic("sharedIndex", existing);
+        PagedGalleryIndex.Listener hiddenListener = new PagedGalleryIndex.Listener() {
+            @Override public void onIndexReady(PagedGalleryIndex index) { }
+            @Override public void onPageReady() { }
+            @Override public boolean isGalleryVisible() { return false; }
+        };
+        PagedGalleryIndex.requestShared(context, hiddenListener);
+        assertTrue(PagedGalleryIndex.isSharedIndexActive());
+        assertFalse(existing.isClosed());
+
+        // Listener is still attached (sheet hidden, not destroyed), yet memory must be released.
+        PagedGalleryIndex.onTrimMemory(ComponentCallbacks2.TRIM_MEMORY_BACKGROUND);
+        assertFalse(PagedGalleryIndex.isSharedIndexActive());
+        assertNull(field(null, "sharedIndex", Object.class));
+        assertNull(field(null, "mediaStoreObserver", Object.class));
+        assertTrue(existing.isClosed());
+    }
+
+    @Test
+    public void onTrimMemoryBackgroundKeepsIndexWhenVisibleListenerIsAttached() throws Exception {
+        PagedGalleryIndex existing = index(entry(10, false));
+        setStatic("sharedIndex", existing);
+        PagedGalleryIndex.Listener visibleListener = new PagedGalleryIndex.Listener() {
+            @Override public void onIndexReady(PagedGalleryIndex index) { }
+            @Override public void onPageReady() { }
+            @Override public boolean isGalleryVisible() { return true; }
+        };
+        PagedGalleryIndex.requestShared(context, visibleListener);
+        try {
+            PagedGalleryIndex.onTrimMemory(ComponentCallbacks2.TRIM_MEMORY_BACKGROUND);
+            assertTrue(PagedGalleryIndex.isSharedIndexActive());
+            assertSame(existing, field(null, "sharedIndex", Object.class));
+            assertFalse(existing.isClosed());
+        } finally {
+            PagedGalleryIndex.removeSharedListener(visibleListener);
+        }
+    }
+
+    @Test
+    public void onTrimMemoryBackgroundNotifiesHiddenWaitingListenerWithNullAndNextRequestRebuilds() throws Exception {
+        TestProvider provider = new TestProvider();
+        provider.syntheticRowCount = 25;
+        provider.blockFullBuildEntered = new CountDownLatch(1);
+        provider.blockFullBuildRelease = new CountDownLatch(1);
+        ShadowContentResolver.registerProviderInternal("media", provider);
+
+        AtomicReference<PagedGalleryIndex> hiddenResult = new AtomicReference<>(index(entry(1, false)));
+        CountDownLatch hiddenNotifiedNull = new CountDownLatch(1);
+        PagedGalleryIndex.Listener hiddenWaiting = new PagedGalleryIndex.Listener() {
+            @Override
+            public void onIndexReady(PagedGalleryIndex index) {
+                hiddenResult.set(index);
+                if (index == null) {
+                    hiddenNotifiedNull.countDown();
+                }
+            }
+
+            @Override public void onPageReady() { }
+            @Override public boolean isGalleryVisible() { return false; }
+        };
+
+        PagedGalleryIndex.requestShared(context, hiddenWaiting);
+        try {
+            assertTrue("Full build should be in flight", provider.blockFullBuildEntered.await(5, TimeUnit.SECONDS));
+            PagedGalleryIndex.onTrimMemory(ComponentCallbacks2.TRIM_MEMORY_BACKGROUND);
+            assertEquals("Hidden waiting listener must receive null on trim", 0, hiddenNotifiedNull.getCount());
+            assertNull(hiddenResult.get());
+            assertFalse(PagedGalleryIndex.isSharedIndexActive());
+        } finally {
+            provider.blockFullBuildRelease.countDown();
+        }
+
+        // Unblock provider for fresh rebuild on reopen.
+        provider.blockFullBuildEntered = null;
+        provider.blockFullBuildRelease = null;
+        AtomicReference<PagedGalleryIndex> rebuilt = new AtomicReference<>();
+        CountDownLatch fullReady = new CountDownLatch(1);
+        PagedGalleryIndex.Listener reopenListener = new PagedGalleryIndex.Listener() {
+            @Override
+            public void onIndexReady(PagedGalleryIndex index) {
+                if (index != null && !index.isPartial()) {
+                    rebuilt.set(index);
+                    fullReady.countDown();
+                }
+            }
+
+            @Override public void onPageReady() { }
+            @Override public boolean isGalleryVisible() { return true; }
+        };
+        PagedGalleryIndex.requestShared(context, reopenListener);
+        try {
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+            while (fullReady.getCount() > 0 && System.nanoTime() < deadline) {
+                shadowOf(Looper.getMainLooper()).idle();
+                Thread.sleep(10);
+            }
+            assertEquals("Reopen after trim must rebuild index", 0, fullReady.getCount());
+            assertNotNull(rebuilt.get());
+            assertEquals(25, rebuilt.get().getAllMedia().size());
+            assertFalse(rebuilt.get().isClosed());
+        } finally {
+            PagedGalleryIndex.removeSharedListener(reopenListener);
+        }
+    }
+
+    @Test
+    public void shouldReloadIndexOnInitDetectsNullAndClosedIndex() throws Exception {
+        PagedGalleryIndex open = index(entry(10, false));
+        assertTrue(org.telegram.ui.Components.ChatAttachAlertPhotoLayout.shouldReloadIndexOnInit(null));
+        assertFalse(org.telegram.ui.Components.ChatAttachAlertPhotoLayout.shouldReloadIndexOnInit(open));
+        open.close();
+        assertTrue(open.isClosed());
+        assertTrue(org.telegram.ui.Components.ChatAttachAlertPhotoLayout.shouldReloadIndexOnInit(open));
+    }
+
+    @Test
+    public void legacyStartGalleryLoadCapsEntriesAtMaxPerType() throws Exception {
+        TestProvider provider = new TestProvider();
+        provider.syntheticRowCount = 1500;
+        ShadowContentResolver.registerProviderInternal("media", provider);
+
+        CountDownLatch loaded = new CountDownLatch(1);
+        NotificationCenter.NotificationCenterDelegate observer = (id, account, args) -> loaded.countDown();
+        NotificationCenter.getGlobalInstance().addObserver(observer, NotificationCenter.albumsDidLoad);
+        try {
+            MediaController.loadGalleryPhotosAlbums(42);
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+            while (loaded.getCount() > 0 && System.nanoTime() < deadline) {
+                shadowOf(Looper.getMainLooper()).idle();
+                Thread.sleep(15);
+            }
+            assertEquals("Legacy gallery load did not finish", 0, loaded.getCount());
+            assertNotNull(MediaController.allPhotosAlbumEntry);
+            assertNotNull(MediaController.allVideosAlbumEntry);
+            assertNotNull(MediaController.allMediaAlbumEntry);
+            assertEquals(MediaController.MAX_GALLERY_ENTRIES_PER_TYPE, MediaController.allPhotosAlbumEntry.photos.size());
+            assertEquals(MediaController.MAX_GALLERY_ENTRIES_PER_TYPE, MediaController.allVideosAlbumEntry.photos.size());
+            assertEquals(MediaController.MAX_GALLERY_ENTRIES_PER_TYPE * 2, MediaController.allMediaAlbumEntry.photos.size());
+        } finally {
+            NotificationCenter.getGlobalInstance().removeObserver(observer, NotificationCenter.albumsDidLoad);
+        }
     }
 
     private static Uri uri(int id) {
@@ -700,10 +1217,43 @@ public class PagedGalleryIndexTest {
         AtomicInteger queries = new AtomicInteger();
         int publishAfterQueries;
         Runnable onFinalEmptyQuery;
+        int syntheticRowCount;
+        boolean syntheticUnsorted;
+        CountDownLatch blockFullBuildEntered;
+        CountDownLatch blockFullBuildRelease;
 
         @Override public boolean onCreate() { return true; }
         @Override public Cursor query(Uri uri, String[] projection, String selection, String[] args, String order) {
             int count = queries.incrementAndGet();
+            if (syntheticRowCount > 0) {
+                if (selection != null && selection.contains("_id IN (")) {
+                    return buildSyntheticIdLookupCursor(projection, args);
+                }
+                if (order == null && blockFullBuildEntered != null) {
+                    blockFullBuildEntered.countDown();
+                    try {
+                        if (!blockFullBuildRelease.await(5, TimeUnit.SECONDS)) {
+                            throw new IllegalStateException("Full build was not released");
+                        }
+                    } catch (InterruptedException e) {
+                        Thread.currentThread().interrupt();
+                        throw new IllegalStateException(e);
+                    }
+                }
+                int limit = syntheticRowCount;
+                boolean sortedByProvider = false;
+                if (order != null) {
+                    sortedByProvider = true;
+                    int idx = order.lastIndexOf("LIMIT ");
+                    if (idx >= 0) {
+                        try {
+                            limit = Math.min(limit, Integer.parseInt(order.substring(idx + 6).trim()));
+                        } catch (NumberFormatException ignore) {
+                        }
+                    }
+                }
+                return new SyntheticMediaCursor(projection, syntheticRowCount, limit, syntheticUnsorted && !sortedByProvider);
+            }
             if (publishAfterQueries > 0) {
                 MatrixCursor result = new MatrixCursor(projection);
                 if (count == publishAfterQueries) onFinalEmptyQuery.run();
@@ -733,5 +1283,98 @@ public class PagedGalleryIndexTest {
         @Override public Uri insert(Uri uri, ContentValues values) { return null; }
         @Override public int delete(Uri uri, String selection, String[] args) { return 0; }
         @Override public int update(Uri uri, ContentValues values, String selection, String[] args) { return 0; }
+
+        private Cursor buildSyntheticIdLookupCursor(String[] projection, String[] args) {
+            MatrixCursor result = new MatrixCursor(projection);
+            if (args == null) return result;
+            for (String arg : args) {
+                int id;
+                try {
+                    id = Integer.parseInt(arg);
+                } catch (NumberFormatException ignore) {
+                    continue;
+                }
+                if (id < 1 || id > syntheticRowCount) continue;
+                int rowPos = syntheticRowCount - id;
+                Object[] row = new Object[projection.length];
+                for (int c = 0; c < projection.length; c++) {
+                    row[c] = syntheticColumnValue(projection[c], rowPos, syntheticRowCount);
+                }
+                result.addRow(row);
+            }
+            return result;
+        }
+    }
+
+    private static Object syntheticColumnValue(String col, int pos, int totalRows) {
+        int id = totalRows - pos;
+        int bucket = 100 + (id % 20);
+        boolean video = (id % 10 == 0);
+        long dateSec = 1_700_000_000L + id;
+        switch (col) {
+            case "_id": return id;
+            case "media_type": return video ? 3 : 1;
+            case "bucket_id": return bucket;
+            case "bucket_display_name": return "Album_" + bucket;
+            case "date_added": return dateSec;
+            case "datetaken": return dateSec * 1000L;
+            case "date_modified": return dateSec;
+            case "_data": return "/storage/emulated/0/DCIM/Album_" + bucket + "/IMG_" + id + (video ? ".mp4" : ".jpg");
+            case "mime_type": return video ? "video/mp4" : "image/jpeg";
+            case "width": return 1920;
+            case "height": return 1080;
+            case "_size": return 102400L;
+            case "duration": return video ? 15000L : 0L;
+            case "orientation": return 0;
+            case "volume_name": return "external_primary";
+            default: return 0;
+        }
+    }
+
+    private static final class SyntheticMediaCursor extends AbstractCursor {
+        private final String[] columns;
+        private final int totalRows;
+        private final int limit;
+        private final boolean unsorted;
+
+        SyntheticMediaCursor(String[] columns, int totalRows, int limit, boolean unsorted) {
+            this.columns = columns;
+            this.totalRows = totalRows;
+            this.limit = Math.min(totalRows, limit);
+            this.unsorted = unsorted;
+        }
+
+        private int logicalPos() {
+            int p = getPosition();
+            if (!unsorted) {
+                return p;
+            }
+            // Deterministic permutation (reverse + shuffle-like stride) to exercise Java sort.
+            return (totalRows - 1 - p);
+        }
+
+        @Override public int getCount() { return limit; }
+        @Override public String[] getColumnNames() { return columns; }
+
+        @Override public String getString(int column) {
+            Object val = syntheticColumnValue(columns[column], logicalPos(), totalRows);
+            return val == null ? null : String.valueOf(val);
+        }
+
+        @Override public short getShort(int column) { return (short) getInt(column); }
+
+        @Override public int getInt(int column) {
+            Object val = syntheticColumnValue(columns[column], logicalPos(), totalRows);
+            return val instanceof Number ? ((Number) val).intValue() : 0;
+        }
+
+        @Override public long getLong(int column) {
+            Object val = syntheticColumnValue(columns[column], logicalPos(), totalRows);
+            return val instanceof Number ? ((Number) val).longValue() : 0L;
+        }
+
+        @Override public float getFloat(int column) { return 0f; }
+        @Override public double getDouble(int column) { return 0d; }
+        @Override public boolean isNull(int column) { return false; }
     }
 }

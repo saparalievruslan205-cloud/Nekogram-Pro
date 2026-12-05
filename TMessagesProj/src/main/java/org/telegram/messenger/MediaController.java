@@ -1115,6 +1115,7 @@ public class MediaController implements AudioManager.OnAudioFocusChangeListener,
     private static final Object galleryLoadLock = new Object();
     private static final ArrayList<Integer> pendingGalleryGuids = new ArrayList<>();
     private static final DispatchQueue pickerCopyQueue = new DispatchQueue("pickerCopyQueue");
+    static final int MAX_GALLERY_ENTRIES_PER_TYPE = 1000;
     private static boolean galleryLoadInProgress;
     private static boolean galleryReloadPending;
     public static AlbumEntry allMediaAlbumEntry;
@@ -1416,6 +1417,10 @@ public class MediaController implements AudioManager.OnAudioFocusChangeListener,
     }
 
     public static void checkGallery() {
+        PagedGalleryIndex.markNeedsIncrementalSync();
+        if (PagedGalleryIndex.isSharedIndexActive()) {
+            return;
+        }
         if (Build.VERSION.SDK_INT < 24 || allMediaAlbumEntry == null) {
             return;
         }
@@ -1459,7 +1464,10 @@ public class MediaController implements AudioManager.OnAudioFocusChangeListener,
                     cursor.close();
                 }
             }
-            int expectedCount = imageCount + videoCount;
+            if (PagedGalleryIndex.isSharedIndexActive()) {
+                return;
+            }
+            int expectedCount = Math.min(imageCount, MAX_GALLERY_ENTRIES_PER_TYPE) + Math.min(videoCount, MAX_GALLERY_ENTRIES_PER_TYPE);
             if (prevSize != expectedCount) {
                 if (refreshGalleryRunnable != null) {
                     AndroidUtilities.cancelRunOnUIThread(refreshGalleryRunnable);
@@ -7452,13 +7460,14 @@ public class MediaController implements AudioManager.OnAudioFocusChangeListener,
             return;
         }
         if (entry.isVideo) {
-            addOrUpdateGalleryEntry(allMediaAlbums, allMediaAlbumEntry, entry.bucketId, entry.bucketName, entry, false, Integer.MAX_VALUE);
+            addOrUpdateGalleryEntry(allMediaAlbums, allMediaAlbumEntry, entry.bucketId, entry.bucketName, entry, false, MAX_GALLERY_ENTRIES_PER_TYPE * 2);
             if (allVideosAlbumEntry != null) {
                 insertGalleryEntry(allVideosAlbumEntry, entry);
+                trimGalleryEntry(allVideosAlbumEntry, MAX_GALLERY_ENTRIES_PER_TYPE);
             }
         } else {
-            addOrUpdateGalleryEntry(allMediaAlbums, allMediaAlbumEntry, entry.bucketId, entry.bucketName, entry, false, Integer.MAX_VALUE);
-            addOrUpdateGalleryEntry(allPhotoAlbums, allPhotosAlbumEntry, entry.bucketId, entry.bucketName, entry, false, Integer.MAX_VALUE);
+            addOrUpdateGalleryEntry(allMediaAlbums, allMediaAlbumEntry, entry.bucketId, entry.bucketName, entry, false, MAX_GALLERY_ENTRIES_PER_TYPE * 2);
+            addOrUpdateGalleryEntry(allPhotoAlbums, allPhotosAlbumEntry, entry.bucketId, entry.bucketName, entry, false, MAX_GALLERY_ENTRIES_PER_TYPE);
         }
         NotificationCenter.getGlobalInstance().postNotificationName(NotificationCenter.albumsDidLoad, 0, allMediaAlbums, allPhotoAlbums, null);
     }
@@ -7520,6 +7529,8 @@ public class MediaController implements AudioManager.OnAudioFocusChangeListener,
 
     private static void startGalleryPhotosAlbumsLoad(final int guid) {
         Thread thread = new Thread(() -> {
+            final long startMs = SystemClock.elapsedRealtime();
+            int createdEntries = 0;
             final ArrayList<AlbumEntry> mediaAlbumsSorted = new ArrayList<>();
             final ArrayList<AlbumEntry> photoAlbumsSorted = new ArrayList<>();
             SparseArray<AlbumEntry> mediaAlbums = new SparseArray<>();
@@ -7557,6 +7568,9 @@ public class MediaController implements AudioManager.OnAudioFocusChangeListener,
                             if (TextUtils.isEmpty(path)) {
                                 continue;
                             }
+                            if (allPhotosAlbum != null && allPhotosAlbum.photos.size() >= MAX_GALLERY_ENTRIES_PER_TYPE) {
+                                break;
+                            }
 
                             int imageId = cursor.getInt(imageIdColumn);
                             int bucketId = cursor.getInt(bucketIdColumn);
@@ -7568,6 +7582,7 @@ public class MediaController implements AudioManager.OnAudioFocusChangeListener,
                             long size = cursor.getLong(sizeColumn);
 
                             PhotoEntry photoEntry = new PhotoEntry(bucketId, imageId, dateTaken, path, orientation, 0, false, width, height, size);
+                            createdEntries++;
 
                             if (allPhotosAlbum == null) {
                                 allPhotosAlbum = new AlbumEntry(0, LocaleController.getString(R.string.AllPhotos), photoEntry);
@@ -7646,6 +7661,9 @@ public class MediaController implements AudioManager.OnAudioFocusChangeListener,
                             if (TextUtils.isEmpty(path)) {
                                 continue;
                             }
+                            if (allVideosAlbum != null && allVideosAlbum.photos.size() >= MAX_GALLERY_ENTRIES_PER_TYPE) {
+                                break;
+                            }
 
                             int imageId = cursor.getInt(imageIdColumn);
                             int bucketId = cursor.getInt(bucketIdColumn);
@@ -7658,6 +7676,7 @@ public class MediaController implements AudioManager.OnAudioFocusChangeListener,
                             int orientation = 0;
 
                             PhotoEntry photoEntry = new PhotoEntry(bucketId, imageId, dateTaken, path, orientation, (int) (duration / 1000), true, width, height, size);
+                            createdEntries++;
 
                             if (allVideosAlbum == null) {
                                 allVideosAlbum = new AlbumEntry(0, LocaleController.getString(R.string.AllVideos), photoEntry);
@@ -7714,6 +7733,9 @@ public class MediaController implements AudioManager.OnAudioFocusChangeListener,
                     }
                     return 0;
                 });
+            }
+            if (BuildVars.LOGS_ENABLED) {
+                FileLog.d("GalleryPerf: MediaController.startGalleryPhotosAlbumsLoad time=" + (SystemClock.elapsedRealtime() - startMs) + "ms entries=" + createdEntries);
             }
             broadcastNewPhotos(guid, mediaAlbumsSorted, photoAlbumsSorted, mediaCameraAlbumId, allMediaAlbum, allPhotosAlbum, allVideosAlbum, 0);
         });

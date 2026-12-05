@@ -377,6 +377,7 @@ public class ApplicationLoader extends Application {
         applicationHandler = new Handler(applicationContext.getMainLooper());
 
         AndroidUtilities.runOnUIThread(ApplicationLoader::startPushService);
+        AndroidUtilities.runOnUIThread(() -> PagedGalleryIndex.warmUp(applicationContext), 3500);
         countDownLatch.countDown();
 
         LauncherIconController.tryFixLauncherIconIfNeeded();
@@ -755,6 +756,14 @@ public class ApplicationLoader extends Application {
             ImageLoader.trimMemoryIfCreated(level);
         } catch (Throwable ignore) {
         }
+        try {
+            if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) {
+                PagedGalleryIndex.onTrimMemory(level);
+            } else {
+                AndroidUtilities.runOnUIThread(() -> PagedGalleryIndex.onTrimMemory(level));
+            }
+        } catch (Throwable ignore) {
+        }
     }
 
     @Override
@@ -765,6 +774,14 @@ public class ApplicationLoader extends Application {
         }
         try {
             ImageLoader.trimMemoryIfCreated(ComponentCallbacks2.TRIM_MEMORY_COMPLETE);
+        } catch (Throwable ignore) {
+        }
+        try {
+            if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) {
+                PagedGalleryIndex.onTrimMemory(ComponentCallbacks2.TRIM_MEMORY_COMPLETE);
+            } else {
+                AndroidUtilities.runOnUIThread(() -> PagedGalleryIndex.onTrimMemory(ComponentCallbacks2.TRIM_MEMORY_COMPLETE));
+            }
         } catch (Throwable ignore) {
         }
     }
