@@ -69,6 +69,7 @@ import java.util.Locale;
 import java.util.Set;
 
 import tw.nekomimi.nekogram.NekoConfig;
+import tw.nekomimi.nekogram.helpers.ActionConfirmHelper;
 
 public class VoIPHelper {
 
@@ -81,12 +82,16 @@ public class VoIPHelper {
 	}
 
 	public static void startCall(TLRPC.User user, boolean videoCall, boolean canVideoCall, final Activity activity, TLRPC.UserFull userFull, AccountInstance accountInstance, boolean confirmed) {
-		if (accountInstance == null ? MessagesController.getInstance(UserConfig.selectedAccount).isFrozen() : accountInstance.getMessagesController().isFrozen()) {
-			AccountFrozenAlert.show(accountInstance == null ? UserConfig.selectedAccount : accountInstance.getCurrentAccount());
+		if (activity == null || user == null) {
+			return;
+		}
+		final int currentAccount = accountInstance == null ? UserConfig.selectedAccount : accountInstance.getCurrentAccount();
+		if (accountInstance == null ? MessagesController.getInstance(currentAccount).isFrozen() : accountInstance.getMessagesController().isFrozen()) {
+			AccountFrozenAlert.show(currentAccount);
 			return;
 		}
 		if (userFull != null && userFull.phone_calls_private) {
-			AlertsCreator.showCallsForbidden(activity, accountInstance.getCurrentAccount(), user.id, null);
+			AlertsCreator.showCallsForbidden(activity, currentAccount, user.id, null);
 			return;
 		}
 		if (ConnectionsManager.getInstance(UserConfig.selectedAccount).getConnectionState() != ConnectionsManager.ConnectionStateConnected) {
@@ -109,11 +114,14 @@ public class VoIPHelper {
 			return;
 		}
 
-		if (NekoConfig.askBeforeCall && !confirmed && activity instanceof LaunchActivity) {
-			final BaseFragment lastFragment = ((LaunchActivity) activity).getActionBarLayout().getLastFragment();
-			if (lastFragment != null) {
-				AlertsCreator.createCallDialogAlert(lastFragment, lastFragment.getMessagesController().getUser(user.id), videoCall);
-			}
+		if (ActionConfirmHelper.shouldConfirmCall(NekoConfig.askBeforeCall, confirmed)) {
+			ActionConfirmHelper.confirmCall(
+					activity,
+					user,
+					videoCall,
+					accountInstance,
+					() -> startCall(user, videoCall, canVideoCall, activity, userFull, accountInstance, true)
+			);
 			return;
 		}
 

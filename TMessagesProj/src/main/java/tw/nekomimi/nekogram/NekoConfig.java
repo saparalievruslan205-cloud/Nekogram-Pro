@@ -18,7 +18,9 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Set;
 
+import tw.nekomimi.nekogram.helpers.ActionConfirmHelper;
 import tw.nekomimi.nekogram.helpers.AnalyticsHelper;
+import tw.nekomimi.nekogram.helpers.AttachCameraPolicy;
 import tw.nekomimi.nekogram.helpers.LensHelper;
 import tw.nekomimi.nekogram.translator.Translator;
 import tw.nekomimi.nekogram.translator.TranslatorApps;
@@ -79,13 +81,16 @@ public class NekoConfig {
     public static float stickerSize = 14.0f;
 
     public static boolean accentAsNotificationColor = false;
-    public static boolean askBeforeCall = true;
+    public static boolean askBeforeCall = ActionConfirmHelper.DEFAULT_ASK_BEFORE_CALL;
     public static boolean autoPauseVideo = true;
     public static boolean autoTranslate = true;
     public static boolean bottomFilterTabs = false;
-    public static boolean confirmAVMessage = false;
+    public static boolean confirmAVMessage = ActionConfirmHelper.DEFAULT_CONFIRM_AV_MESSAGE;
+    public static boolean confirmClearOrDeleteChat = ActionConfirmHelper.DEFAULT_CONFIRM_CLEAR_OR_DELETE_CHAT;
+    public static boolean confirmSendGif = ActionConfirmHelper.DEFAULT_CONFIRM_SEND_GIF;
+    public static boolean confirmSendSticker = ActionConfirmHelper.DEFAULT_CONFIRM_SEND_STICKER;
     public static boolean disableGreetingSticker = false;
-    public static boolean disableInstantCamera = false;
+    public static boolean disableInstantCamera = AttachCameraPolicy.DEFAULT_DISABLE_INSTANT_CAMERA;
     public static boolean disableJumpToNextChannel = false;
     public static boolean disableMarkdownByDefault = false;
     public static boolean disableNumberRounding = false;
@@ -184,13 +189,20 @@ public class NekoConfig {
             transType = preferences.getInt("transType", TRANS_TYPE_NEKO);
             stickerSize = preferences.getFloat("stickerSize", 14.0f);
             accentAsNotificationColor = preferences.getBoolean("accentAsNotificationColor", false);
-            askBeforeCall = preferences.getBoolean("askBeforeCall", true);
+            askBeforeCall = preferences.getBoolean("askBeforeCall", ActionConfirmHelper.DEFAULT_ASK_BEFORE_CALL);
             autoPauseVideo = preferences.getBoolean("autoPauseVideo", true);
             autoTranslate = preferences.getBoolean("autoTranslate", true);
             bottomFilterTabs = preferences.getBoolean("bottomFilterTabs", false);
-            confirmAVMessage = preferences.getBoolean("confirmAVMessage", false);
+            confirmAVMessage = preferences.getBoolean("confirmAVMessage", ActionConfirmHelper.DEFAULT_CONFIRM_AV_MESSAGE);
+            confirmClearOrDeleteChat = preferences.getBoolean("confirmClearOrDeleteChat", ActionConfirmHelper.DEFAULT_CONFIRM_CLEAR_OR_DELETE_CHAT);
+            confirmSendGif = preferences.getBoolean("confirmSendGif", ActionConfirmHelper.DEFAULT_CONFIRM_SEND_GIF);
+            confirmSendSticker = preferences.getBoolean("confirmSendSticker", ActionConfirmHelper.DEFAULT_CONFIRM_SEND_STICKER);
             disableGreetingSticker = preferences.getBoolean("disableGreetingSticker", false);
-            disableInstantCamera = preferences.getBoolean("disableInstantCamera", false);
+            boolean hasDisableInstantCamera = preferences.contains(AttachCameraPolicy.PREF_KEY_DISABLE_INSTANT_CAMERA);
+            disableInstantCamera = AttachCameraPolicy.resolveDisableInstantCamera(
+                    hasDisableInstantCamera,
+                    hasDisableInstantCamera && preferences.getBoolean(AttachCameraPolicy.PREF_KEY_DISABLE_INSTANT_CAMERA, AttachCameraPolicy.DEFAULT_DISABLE_INSTANT_CAMERA)
+            );
             disableJumpToNextChannel = preferences.getBoolean("disableJumpToNextChannel", false);
             disableMarkdownByDefault = preferences.getBoolean("disableMarkdownByDefault", false);
             disableNumberRounding = preferences.getBoolean("disableNumberRounding", false);
@@ -314,7 +326,16 @@ public class NekoConfig {
             object.addProperty("bottomFilterTabs", preferences.getBoolean("bottomFilterTabs", false));
         }
         if (preferences.contains("confirmAVMessage")) {
-            object.addProperty("confirmAVMessage", preferences.getBoolean("confirmAVMessage", false));
+            object.addProperty("confirmAVMessage", preferences.getBoolean("confirmAVMessage", ActionConfirmHelper.DEFAULT_CONFIRM_AV_MESSAGE));
+        }
+        if (preferences.contains("confirmClearOrDeleteChat")) {
+            object.addProperty("confirmClearOrDeleteChat", preferences.getBoolean("confirmClearOrDeleteChat", ActionConfirmHelper.DEFAULT_CONFIRM_CLEAR_OR_DELETE_CHAT));
+        }
+        if (preferences.contains("confirmSendGif")) {
+            object.addProperty("confirmSendGif", preferences.getBoolean("confirmSendGif", ActionConfirmHelper.DEFAULT_CONFIRM_SEND_GIF));
+        }
+        if (preferences.contains("confirmSendSticker")) {
+            object.addProperty("confirmSendSticker", preferences.getBoolean("confirmSendSticker", ActionConfirmHelper.DEFAULT_CONFIRM_SEND_STICKER));
         }
         if (preferences.contains("disableAppBarShadow")) {
             object.addProperty("disableAppBarShadow", preferences.getBoolean("disableAppBarShadow", false));
@@ -322,8 +343,8 @@ public class NekoConfig {
         if (preferences.contains("disableGreetingSticker")) {
             object.addProperty("disableGreetingSticker", preferences.getBoolean("disableGreetingSticker", false));
         }
-        if (preferences.contains("disableInstantCamera")) {
-            object.addProperty("disableInstantCamera", preferences.getBoolean("disableInstantCamera", false));
+        if (preferences.contains(AttachCameraPolicy.PREF_KEY_DISABLE_INSTANT_CAMERA)) {
+            object.addProperty(AttachCameraPolicy.PREF_KEY_DISABLE_INSTANT_CAMERA, preferences.getBoolean(AttachCameraPolicy.PREF_KEY_DISABLE_INSTANT_CAMERA, AttachCameraPolicy.DEFAULT_DISABLE_INSTANT_CAMERA));
         }
         if (preferences.contains("disableJumpToNextChannel")) {
             object.addProperty("disableJumpToNextChannel", preferences.getBoolean("disableJumpToNextChannel", false));
@@ -575,6 +596,15 @@ public class NekoConfig {
         }
         if (object.has("confirmAVMessage")) {
             editor.putBoolean("confirmAVMessage", object.get("confirmAVMessage").getAsBoolean());
+        }
+        if (object.has("confirmClearOrDeleteChat")) {
+            editor.putBoolean("confirmClearOrDeleteChat", object.get("confirmClearOrDeleteChat").getAsBoolean());
+        }
+        if (object.has("confirmSendGif")) {
+            editor.putBoolean("confirmSendGif", object.get("confirmSendGif").getAsBoolean());
+        }
+        if (object.has("confirmSendSticker")) {
+            editor.putBoolean("confirmSendSticker", object.get("confirmSendSticker").getAsBoolean());
         }
         if (object.has("disableAppBarShadow")) {
             editor.putBoolean("disableAppBarShadow", object.get("disableAppBarShadow").getAsBoolean());
@@ -873,6 +903,21 @@ public class NekoConfig {
     public static void toggleConfirmAVMessage() {
         confirmAVMessage = !confirmAVMessage;
         preferences.edit().putBoolean("confirmAVMessage", confirmAVMessage).apply();
+    }
+
+    public static void toggleConfirmClearOrDeleteChat() {
+        confirmClearOrDeleteChat = !confirmClearOrDeleteChat;
+        preferences.edit().putBoolean("confirmClearOrDeleteChat", confirmClearOrDeleteChat).apply();
+    }
+
+    public static void toggleConfirmSendGif() {
+        confirmSendGif = !confirmSendGif;
+        preferences.edit().putBoolean("confirmSendGif", confirmSendGif).apply();
+    }
+
+    public static void toggleConfirmSendSticker() {
+        confirmSendSticker = !confirmSendSticker;
+        preferences.edit().putBoolean("confirmSendSticker", confirmSendSticker).apply();
     }
 
     public static void toggleDisableGreetingSticker() {

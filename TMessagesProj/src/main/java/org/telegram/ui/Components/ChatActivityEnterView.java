@@ -232,6 +232,7 @@ import java.util.Locale;
 import me.vkryl.android.animator.BoolAnimator;
 import me.vkryl.android.animator.FactorAnimator;
 import tw.nekomimi.nekogram.NekoConfig;
+import tw.nekomimi.nekogram.helpers.ActionConfirmHelper;
 import tw.nekomimi.nekogram.helpers.ImeHelper;
 import tw.nekomimi.nekogram.helpers.MessageHelper;
 
@@ -3139,10 +3140,19 @@ public class ChatActivityEnterView extends FrameLayout implements
                                     });
                                     return true;
                                 }
-                                delegate.needStartRecordVideo(NekoConfig.confirmAVMessage ? 3 : 1, true, 0, 0, voiceOnce ? 0x7FFFFFFF : 0, effectId, 0);
-                                sendButton.setEffect(effectId = 0);
+                                if (ActionConfirmHelper.shouldResetStuckAVRecording(NekoConfig.confirmAVMessage, true, CameraController.getInstance().isCameraInitied(), false, videoToSendMessageObject != null)) {
+                                    CameraController.getInstance().cancelOnInitRunnable(onFinishInitCameraRunnable);
+                                    resetStuckAVRecording();
+                                } else {
+                                    delegate.needStartRecordVideo(NekoConfig.confirmAVMessage ? 3 : 1, true, 0, 0, voiceOnce ? 0x7FFFFFFF : 0, effectId, 0);
+                                    sendButton.setEffect(effectId = 0);
+                                }
                             } else if (NekoConfig.confirmAVMessage) {
+                                delegate.needStartRecordAudio(0);
                                 MediaController.getInstance().stopRecording(2, true, 0, voiceOnce, 0);
+                                if (ActionConfirmHelper.shouldResetStuckAVRecording(true, false, true, MediaController.getInstance().isRecordingAudio(), audioToSend != null)) {
+                                    resetStuckAVRecording();
+                                }
                             } else {
                                 if (recordingAudioVideo && isInScheduleMode()) {
                                     AlertsCreator.createScheduleDatePickerDialog(parentActivity, parentFragment.getDialogId(), (notify, scheduleDate, scheduleRepeatPeriod) -> MediaController.getInstance().stopRecording(1, notify, scheduleDate, false, 0), () -> MediaController.getInstance().stopRecording(0, false, 0, false, 0), resourcesProvider);
@@ -3266,8 +3276,12 @@ public class ChatActivityEnterView extends FrameLayout implements
                                     return true;
                                 }
                                 CameraController.getInstance().cancelOnInitRunnable(onFinishInitCameraRunnable);
-                                delegate.needStartRecordVideo(NekoConfig.confirmAVMessage ? 3 : 1, true, 0, 0, voiceOnce ? 0x7FFFFFFF : 0, effectId, 0);
-                                sendButton.setEffect(effectId = 0);
+                                if (ActionConfirmHelper.shouldResetStuckAVRecording(NekoConfig.confirmAVMessage, true, CameraController.getInstance().isCameraInitied(), false, videoToSendMessageObject != null)) {
+                                    resetStuckAVRecording();
+                                } else if (!NekoConfig.confirmAVMessage || recordingAudioVideo) {
+                                    delegate.needStartRecordVideo(NekoConfig.confirmAVMessage ? 3 : 1, true, 0, 0, voiceOnce ? 0x7FFFFFFF : 0, effectId, 0);
+                                    sendButton.setEffect(effectId = 0);
+                                }
                             } else if (!sendVoiceEnabled) {
                                 delegate.needShowMediaBanHint();
                             } else {
@@ -3290,6 +3304,9 @@ public class ChatActivityEnterView extends FrameLayout implements
                                 }
                                 delegate.needStartRecordAudio(0);
                                 MediaController.getInstance().stopRecording(NekoConfig.confirmAVMessage ? 2 : isInScheduleMode() ? 3 : 1, true, 0, voiceOnce, 0);
+                                if (ActionConfirmHelper.shouldResetStuckAVRecording(NekoConfig.confirmAVMessage, false, true, MediaController.getInstance().isRecordingAudio(), audioToSend != null)) {
+                                    resetStuckAVRecording();
+                                }
                             }
                             if (!NekoConfig.confirmAVMessage) {
                                 recordingAudioVideo = false;
@@ -12187,27 +12204,37 @@ public class ChatActivityEnterView extends FrameLayout implements
             @Override
             public void onStickerSelected(View view, TLRPC.Document sticker, String query, Object parent, MessageObject.SendAnimationData sendAnimationData, boolean notify, int scheduleDate, int scheduleRepeatPeriod) {
                 if (isLiveComment) return;
-                if (trendingStickersAlert != null) {
-                    trendingStickersAlert.dismiss();
-                    trendingStickersAlert = null;
-                }
                 if (slowModeTimer > 0 && !isInScheduleMode()) {
                     if (delegate != null) {
                         delegate.onUpdateSlowModeButton(view != null ? view : slowModeButton, true, slowModeButton.getText());
                     }
                     return;
                 }
-                if (stickersExpanded) {
-                    if (searchingType != 0) {
-                        setSearchingTypeInternal(0, true);
-                        emojiView.closeSearch(true, MessageObject.getStickerSetId(sticker));
-                        emojiView.hideSearchKeyboard();
+                final Runnable sendAction = () -> {
+                    if (destroyed || isLiveComment) return;
+                    if (trendingStickersAlert != null) {
+                        trendingStickersAlert.dismiss();
+                        trendingStickersAlert = null;
                     }
-                    setStickersExpanded(false, true, false);
-                }
-                ChatActivityEnterView.this.onStickerSelected(sticker, query, parent, sendAnimationData, false, notify, scheduleDate, 0);
-                if (DialogObject.isEncryptedDialog(dialog_id) && MessageObject.isGifDocument(sticker)) {
-                    accountInstance.getMessagesController().saveGif(parent, sticker);
+                    if (stickersExpanded) {
+                        if (searchingType != 0) {
+                            setSearchingTypeInternal(0, true);
+                            emojiView.closeSearch(true, MessageObject.getStickerSetId(sticker));
+                            emojiView.hideSearchKeyboard();
+                        }
+                        setStickersExpanded(false, true, false);
+                    }
+                    ChatActivityEnterView.this.onStickerSelectedInternal(sticker, query, parent, sendAnimationData, false, notify, scheduleDate, scheduleRepeatPeriod, true);
+                    if (DialogObject.isEncryptedDialog(dialog_id) && MessageObject.isGifDocument(sticker)) {
+                        accountInstance.getMessagesController().saveGif(parent, sticker);
+                    }
+                };
+                final boolean fromSingleTap = view != null && !isInScheduleMode();
+                if (ActionConfirmHelper.shouldConfirmSingleTapSticker(NekoConfig.confirmSendSticker, fromSingleTap, false, scheduleDate, !notify)) {
+                    Context dialogContext = parentActivity != null ? parentActivity : getContext();
+                    ActionConfirmHelper.confirmSendSticker(dialogContext, parentFragment, resourcesProvider, sendAction);
+                } else {
+                    sendAction.run();
                 }
             }
 
@@ -12480,17 +12507,31 @@ public class ChatActivityEnterView extends FrameLayout implements
             }
 
             public void onGifSelected(View view, Object gif, String query, Object parent, boolean notify, int scheduleDate, int scheduleRepeatPeriod, MediaController.PhotoEntry entry, boolean invertMedia) {
+                onGifSelectedInternal(view, gif, query, parent, notify, scheduleDate, scheduleRepeatPeriod, entry, invertMedia, false);
+            }
+
+            private void onGifSelectedInternal(View view, Object gif, String query, Object parent, boolean notify, int scheduleDate, int scheduleRepeatPeriod, MediaController.PhotoEntry entry, boolean invertMedia, boolean alreadyConfirmed) {
                 if (replyingQuote != null && parentFragment != null && replyingQuote.outdated) {
                     parentFragment.showQuoteMessageUpdate();
                     return;
                 }
                 if (isInScheduleMode() && scheduleDate == 0) {
-                    AlertsCreator.createScheduleDatePickerDialog(parentActivity, parentFragment.getDialogId(), (n, s, r) -> onGifSelected(view, gif, query, parent, n, s, r, entry, invertMedia), resourcesProvider);
+                    AlertsCreator.createScheduleDatePickerDialog(parentActivity, parentFragment.getDialogId(), (n, s, r) -> onGifSelectedInternal(view, gif, query, parent, n, s, r, entry, invertMedia, true), resourcesProvider);
                 } else {
                     if (slowModeTimer > 0 && !isInScheduleMode()) {
                         if (delegate != null) {
                             delegate.onUpdateSlowModeButton(view != null ? view : slowModeButton, true, slowModeButton.getText());
                         }
+                        return;
+                    }
+                    final boolean fromSingleTap = view != null && entry == null && !isInScheduleMode();
+                    if (ActionConfirmHelper.shouldConfirmSingleTapGif(NekoConfig.confirmSendGif, fromSingleTap, alreadyConfirmed, scheduleDate, !notify)) {
+                        Context dialogContext = parentActivity != null ? parentActivity : getContext();
+                        ActionConfirmHelper.confirmSendGif(dialogContext, parentFragment, resourcesProvider, () -> {
+                            if (!destroyed) {
+                                onGifSelectedInternal(view, gif, query, parent, notify, scheduleDate, scheduleRepeatPeriod, entry, invertMedia, true);
+                            }
+                        });
                         return;
                     }
                     AlertsCreator.ensurePaidMessageConfirmation(currentAccount, dialog_id, 1, stars -> {
@@ -12827,14 +12868,27 @@ public class ChatActivityEnterView extends FrameLayout implements
 
     @Override
     public void onStickerSelected(TLRPC.Document sticker, String query, Object parent, MessageObject.SendAnimationData sendAnimationData, boolean clearsInputField, boolean notify, int scheduleDate, int scheduleRepeatPeriod) {
+        onStickerSelectedInternal(sticker, query, parent, sendAnimationData, clearsInputField, notify, scheduleDate, scheduleRepeatPeriod, false);
+    }
+
+    private void onStickerSelectedInternal(TLRPC.Document sticker, String query, Object parent, MessageObject.SendAnimationData sendAnimationData, boolean clearsInputField, boolean notify, int scheduleDate, int scheduleRepeatPeriod, boolean alreadyConfirmed) {
         if (isLiveComment) return;
         if (replyingQuote != null && parentFragment != null && replyingQuote.outdated) {
             parentFragment.showQuoteMessageUpdate();
             return;
         }
         if (isInScheduleMode() && scheduleDate == 0) {
-            AlertsCreator.createScheduleDatePickerDialog(parentActivity, parentFragment.getDialogId(), (n, s, r) -> onStickerSelected(sticker, query, parent, sendAnimationData, clearsInputField, n, s, r), resourcesProvider);
+            AlertsCreator.createScheduleDatePickerDialog(parentActivity, parentFragment.getDialogId(), (n, s, r) -> onStickerSelectedInternal(sticker, query, parent, sendAnimationData, clearsInputField, n, s, r, true), resourcesProvider);
         } else {
+            if (ActionConfirmHelper.shouldConfirmSingleTapSticker(NekoConfig.confirmSendSticker, clearsInputField && !isInScheduleMode(), alreadyConfirmed, scheduleDate, !notify)) {
+                Context dialogContext = parentActivity != null ? parentActivity : getContext();
+                ActionConfirmHelper.confirmSendSticker(dialogContext, parentFragment, resourcesProvider, () -> {
+                    if (!destroyed) {
+                        onStickerSelectedInternal(sticker, query, parent, sendAnimationData, clearsInputField, notify, scheduleDate, scheduleRepeatPeriod, true);
+                    }
+                });
+                return;
+            }
             AlertsCreator.ensurePaidMessageConfirmation(currentAccount, dialog_id, 1, stars -> {
                 final Runnable runnable = () -> {
                     if (slowModeTimer > 0 && !isInScheduleMode()) {
@@ -12863,6 +12917,15 @@ public class ChatActivityEnterView extends FrameLayout implements
                     runnable.run();
                 }
             });
+        }
+    }
+
+    private void resetStuckAVRecording() {
+        if (recordingAudioVideo) {
+            recordingAudioVideo = false;
+            messageTransitionIsRunning = false;
+            millisecondsRecorded = 0;
+            updateRecordInterface(RECORD_STATE_CANCEL_BY_TIME, true);
         }
     }
 
@@ -13716,6 +13779,8 @@ public class ChatActivityEnterView extends FrameLayout implements
             if (guid != recordingGuid) {
                 return;
             }
+            recordingAudioVideo = false;
+            messageTransitionIsRunning = false;
             millisecondsRecorded = 0;
             Object audio = args[1];
             if (audio instanceof VideoEditedInfo) {
@@ -13853,6 +13918,8 @@ public class ChatActivityEnterView extends FrameLayout implements
                 updateSlowModeText();
             }
         } else if (id == NotificationCenter.audioRecordTooShort) {
+            recordingAudioVideo = false;
+            messageTransitionIsRunning = false;
             audioToSend = null;
             videoToSendMessageObject = null;
             updateRecordInterface(RECORD_STATE_CANCEL_BY_TIME, true);

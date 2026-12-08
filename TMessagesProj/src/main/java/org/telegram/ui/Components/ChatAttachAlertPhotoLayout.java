@@ -131,6 +131,7 @@ import java.util.List;
 import java.util.Map;
 
 import tw.nekomimi.nekogram.NekoConfig;
+import tw.nekomimi.nekogram.helpers.AttachCameraPolicy;
 
 @SuppressLint("ViewConstructor")
 public class ChatAttachAlertPhotoLayout extends ChatAttachAlert.AttachAlertLayout implements NotificationCenter.NotificationCenterDelegate {
@@ -199,6 +200,10 @@ public class ChatAttachAlertPhotoLayout extends ChatAttachAlert.AttachAlertLayou
     public static int lastImageId = -1;
     private boolean cancelTakingPhotos;
     private boolean checkCameraWhenShown;
+    private boolean pendingOpenCameraWhenShown;
+    private boolean pendingOpenCameraAfterPermission;
+    private boolean pendingOpenCameraAfterInit;
+    private Runnable pendingCameraInitRunnable;
 
     private boolean mediaEnabled;
     private boolean videoEnabled;
@@ -301,6 +306,7 @@ public class ChatAttachAlertPhotoLayout extends ChatAttachAlert.AttachAlertLayou
 
     public void updateAvatarPicker() {
         showAvatarConstructor = parentAlert.avatarPicker != 0 && !parentAlert.isPhotoPicker;
+        updateCameraButton();
     }
 
     private class BasePhotoProvider extends PhotoViewer.EmptyPhotoViewerProvider {
@@ -914,7 +920,11 @@ public class ChatAttachAlertPhotoLayout extends ChatAttachAlert.AttachAlertLayou
         dropDown.setPadding(0, 0, dp(10), 0);
         dropDownContainer.addView(dropDown, LayoutHelper.createFrame(LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT, Gravity.CENTER_VERTICAL, 16, 0, 0, 0));
 
-        checkCamera(false);
+        if (AttachCameraPolicy.shouldAutoStartGalleryCamera(needCamera, NekoConfig.disableInstantCamera, SharedConfig.inappCamera)) {
+            checkCamera(false);
+        } else {
+            refreshCameraPermissionStateOnly();
+        }
 
         captionItem = new MessagePreviewView.ToggleButton(
             context,
@@ -965,7 +975,7 @@ public class ChatAttachAlertPhotoLayout extends ChatAttachAlert.AttachAlertLayou
         gridView.getFastScroll().setAlpha(0f);
         gridView.getFastScroll().usePadding = false;
         gridView.getFastScroll().topOffset = ActionBar.getCurrentActionBarHeight(); // + AndroidUtilities.statusBarHeight;
-        gridView.setAdapter(adapter = new PhotoAttachAdapter(context, !NekoConfig.disableInstantCamera && needCamera));
+        gridView.setAdapter(adapter = new PhotoAttachAdapter(context, AttachCameraPolicy.shouldShowCameraTileInGrid(needCamera, NekoConfig.disableInstantCamera)));
         gridView.addItemDecoration(cameraViewItemDecoration = new CameraViewItemDecoration(gridView));
         adapter.createCache();
         gridView.setClipToPadding(false);
@@ -1251,10 +1261,8 @@ public class ChatAttachAlertPhotoLayout extends ChatAttachAlert.AttachAlertLayou
             if (parentAlert.storyMediaPicker) {
                 return false;
             }
-            if (position == 0 && selectedAlbumEntry == galleryAlbumEntry) {
-                if (parentAlert.delegate != null) {
-                    parentAlert.delegate.didPressedButton(0, false, true, 0, 0, 0, parentAlert.isCaptionAbove(), false, 0);
-                }
+            if (AttachCameraPolicy.shouldHandleLongClickAsExternalCamera(position, adapter.needCamera, selectedAlbumEntry == galleryAlbumEntry)) {
+                openExternalCamera();
                 return true;
             } else if (view instanceof PhotoAttachPhotoCell) {
                 PhotoAttachPhotoCell cell = (PhotoAttachPhotoCell) view;
@@ -1310,21 +1318,6 @@ public class ChatAttachAlertPhotoLayout extends ChatAttachAlert.AttachAlertLayou
             progressView.showProgress();
         } else {
             progressView.showTextView();
-        }
-
-        if (needCamera && NekoConfig.disableInstantCamera) {
-            cameraFloatingButton = new FragmentFloatingButton(getContext(), resourcesProvider);
-            cameraFloatingButton.setContentDescription(LocaleController.getString(R.string.AccDescrInstantCamera));
-            cameraFloatingButton.setImageResource(R.drawable.camera);
-            cameraFloatingButton.setOnClickListener(view -> openCameraWithPermissionCheck());
-            cameraFloatingButton.setOnLongClickListener(view -> {
-                if (parentAlert.delegate != null) {
-                    parentAlert.delegate.didPressedButton(0, false, true, 0, 0, 0, parentAlert.isCaptionAbove(), false, 0);
-                    return true;
-                }
-                return false;
-            });
-            addView(cameraFloatingButton, FragmentFloatingButton.createDefaultLayoutParams());
         }
 
         Paint recordPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -1714,41 +1707,178 @@ public class ChatAttachAlertPhotoLayout extends ChatAttachAlert.AttachAlertLayou
         } catch (Exception ignore) {}
     }
 
-    private void openCameraWithPermissionCheck() {
+    private Activity resolveHostActivity() {
+        BaseFragment fragment = parentAlert != null ? parentAlert.baseFragment : null;
+        if (fragment == null) {
+            fragment = LaunchActivity.getLastFragment();
+        }
+        Activity activity = fragment != null ? fragment.getParentActivity() : null;
+        if (activity == null) {
+            activity = AndroidUtilities.findActivity(getContext());
+        }
+        return activity;
+    }
+
+    private boolean refreshCameraPermissionStateOnly() {
+        if (!needCamera || Build.VERSION.SDK_INT < Build.VERSION_CODES.M) {
+            boolean changed = noCameraPermissions;
+            noCameraPermissions = false;
+            return changed;
+        }
+        Activity activity = resolveHostActivity();
+        if (activity == null) {
+            return false;
+        }
+        boolean old = noCameraPermissions;
+        noCameraPermissions = ContextCompat.checkSelfPermission(activity, Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED;
+        return old != noCameraPermissions;
+    }
+
+    private void cancelPendingCameraInit() {
+        pendingOpenCameraAfterInit = false;
+        if (pendingCameraInitRunnable != null) {
+            CameraController.getInstance().cancelOnInitRunnable(pendingCameraInitRunnable);
+            pendingCameraInitRunnable = null;
+        }
+    }
+
+    private void openExternalCamera() {
+        if (parentAlert != null && parentAlert.delegate != null) {
+            parentAlert.delegate.didPressedButton(0, false, true, 0, 0, 0, parentAlert.isCaptionAbove(), false, 0);
+        }
+    }
+
+    public void requestOpenCameraWhenShown() {
+        pendingOpenCameraWhenShown = true;
+    }
+
+    public void openCameraFromExternalButton() {
+        if (parentAlert == null || parentAlert.destroyed || parentAlert.isDismissed() || !needCamera || !mediaEnabled) {
+            return;
+        }
+        if (cameraOpened || cameraAnimationInProgress) {
+            return;
+        }
+        if (!SharedConfig.inappCamera) {
+            openExternalCamera();
+            return;
+        }
+        if (!CameraView.isCameraAllowed()) {
+            return;
+        }
+        Activity activity = resolveHostActivity();
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-            if (ContextCompat.checkSelfPermission(parentAlert.baseFragment.getParentActivity(), Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
+            if (activity == null) {
+                return;
+            }
+            if (ContextCompat.checkSelfPermission(activity, Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
+                noCameraPermissions = true;
+                pendingOpenCameraAfterPermission = true;
+                requestingPermissions = true;
                 try {
-                    parentAlert.baseFragment.getParentActivity().requestPermissions(new String[]{Manifest.permission.CAMERA}, 18);
+                    activity.requestPermissions(new String[]{Manifest.permission.CAMERA}, 18);
                 } catch (Exception ignore) {
+                    pendingOpenCameraAfterPermission = false;
+                    requestingPermissions = false;
                 }
                 return;
             }
         }
-        openCameraByClick();
+        if (noCameraPermissions) {
+            noCameraPermissions = false;
+            parentAlert.refreshAttachButtons();
+        }
+        if (CameraController.getInstance().isCameraInitied()) {
+            cancelPendingCameraInit();
+            deviceHasGoodCamera = true;
+            launchInAppCamera(true);
+        } else {
+            cancelPendingCameraInit();
+            pendingOpenCameraAfterInit = true;
+            pendingCameraInitRunnable = () -> {
+                pendingCameraInitRunnable = null;
+                if (!pendingOpenCameraAfterInit) {
+                    return;
+                }
+                pendingOpenCameraAfterInit = false;
+                if (parentAlert == null || parentAlert.destroyed || parentAlert.isDismissed() || parentAlert.paused || isHidden || !mediaEnabled) {
+                    return;
+                }
+                if (CameraController.getInstance().isCameraInitied()) {
+                    deviceHasGoodCamera = true;
+                    launchInAppCamera(true);
+                }
+            };
+            CameraController.getInstance().initCamera(pendingCameraInitRunnable);
+        }
+    }
+
+    private void launchInAppCamera(boolean animated) {
+        if (cameraOpened || cameraAnimationInProgress || parentAlert == null || parentAlert.destroyed || parentAlert.isDismissed() || parentAlert.paused) {
+            return;
+        }
+        showCameraInternal(true);
+        if (cameraView != null) {
+            openCamera(animated);
+        }
+    }
+
+    private void openCameraWithPermissionCheck() {
+        openCameraFromExternalButton();
     }
 
     private void openCameraByClick() {
         if (SharedConfig.inappCamera) {
-            openCamera(true);
-        } else {
-            if (parentAlert.delegate != null) {
-                parentAlert.delegate.didPressedButton(0, false, true, 0, 0, 0, parentAlert.isCaptionAbove(), false, 0);
+            if (cameraView == null) {
+                openCameraFromExternalButton();
+            } else {
+                openCamera(true);
             }
+        } else {
+            openExternalCamera();
         }
     }
 
     public void updateCameraButton() {
-        if (cameraFloatingButton == null) return;
-        var show = getSelectedItemsCount() == 0;
+        updateCameraButton(true);
+    }
+
+    public void updateCameraButton(boolean animated) {
+        boolean show = parentAlert != null && AttachCameraPolicy.shouldShowFloatingCameraButton(
+                needCamera,
+                NekoConfig.disableInstantCamera,
+                parentAlert.isTypeButtonsAvailable(),
+                parentAlert.hasGalleryButtonInBottomBar(),
+                getSelectedItemsCount() > 0,
+                cameraOpened
+        );
+        if (cameraFloatingButton == null) {
+            if (!show) {
+                return;
+            }
+            cameraFloatingButton = new FragmentFloatingButton(getContext(), resourcesProvider);
+            cameraFloatingButton.setContentDescription(LocaleController.getString(R.string.AccDescrInstantCamera));
+            cameraFloatingButton.setImageResource(R.drawable.camera);
+            cameraFloatingButton.setOnClickListener(view -> openCameraFromExternalButton());
+            cameraFloatingButton.setOnLongClickListener(view -> {
+                if (parentAlert != null && parentAlert.delegate != null) {
+                    openExternalCamera();
+                    return true;
+                }
+                return false;
+            });
+            cameraFloatingButton.setButtonVisible(false, false);
+            addView(cameraFloatingButton, FragmentFloatingButton.createDefaultLayoutParams());
+        }
         if (show) {
             var typeButtons = parentAlert.buttonsRecyclerViewWrapper;
-            var progress = typeButtons.getVisibility() != VISIBLE ? 0f : typeButtons.getAlpha();
+            var progress = typeButtons == null || typeButtons.getVisibility() != VISIBLE ? 0f : typeButtons.getAlpha();
             var offsetY = progress * parentAlert.getTypeButtonsHeight() + AndroidUtilities.navigationBarHeight;
             cameraFloatingButton.setTranslationY(-offsetY);
         }
         var currentlyVisible = cameraFloatingButton.getButtonVisible();
         if (currentlyVisible != show) {
-            cameraFloatingButton.setButtonVisible(show, true);
+            cameraFloatingButton.setButtonVisible(show, animated);
         }
     }
 
@@ -2407,7 +2537,11 @@ public class ChatAttachAlertPhotoLayout extends ChatAttachAlert.AttachAlertLayou
                     return;
                 }
                 if (!cameraOpened) {
-                    openCamera(false);
+                    if (cameraView == null) {
+                        openCameraFromExternalButton();
+                    } else {
+                        openCamera(false);
+                    }
                 }
                 counterTextView.setVisibility(View.VISIBLE);
                 cameraPhotoRecyclerView.setVisibility(View.VISIBLE);
@@ -2623,41 +2757,72 @@ public class ChatAttachAlertPhotoLayout extends ChatAttachAlert.AttachAlertLayou
         if (fragment == null) {
             fragment = LaunchActivity.getLastFragment();
         }
-        if (fragment == null || fragment.getParentActivity() == null) {
+        Activity activity = fragment != null ? fragment.getParentActivity() : AndroidUtilities.findActivity(getContext());
+        if (activity == null) {
             return;
         }
-        if (!SharedConfig.inappCamera) {
-            deviceHasGoodCamera = false;
-        } else {
+        if (pendingOpenCameraAfterPermission) {
+            boolean hasPermission = Build.VERSION.SDK_INT < 23
+                    || activity.checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED;
+            noCameraPermissions = !hasPermission;
+            pendingOpenCameraAfterPermission = false;
+            if (old2 != noCameraPermissions) {
+                parentAlert.refreshAttachButtons();
+            }
+            if (hasPermission && !parentAlert.isDismissed() && !isHidden) {
+                openCameraFromExternalButton();
+            }
+            return;
+        }
+        if (!AttachCameraPolicy.shouldAutoStartGalleryCamera(needCamera, NekoConfig.disableInstantCamera, SharedConfig.inappCamera)) {
             if (Build.VERSION.SDK_INT >= 23) {
-                if (noCameraPermissions = (fragment.getParentActivity().checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED)) {
-                    if (request) {
-                        try {
-                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                                parentAlert.baseFragment.getParentActivity().requestPermissions(new String[]{Manifest.permission.CAMERA, Manifest.permission.READ_MEDIA_IMAGES, Manifest.permission.READ_MEDIA_VIDEO}, 17);
-                            } else {
-                                parentAlert.baseFragment.getParentActivity().requestPermissions(new String[]{Manifest.permission.CAMERA, Manifest.permission.READ_EXTERNAL_STORAGE}, 17);
-                            }
-                        } catch (Exception ignore) {
-
+                noCameraPermissions = activity.checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED;
+            } else {
+                noCameraPermissions = false;
+            }
+            if (old2 != noCameraPermissions) {
+                parentAlert.refreshAttachButtons();
+            }
+            if (pendingOpenCameraAfterInit && !noCameraPermissions && CameraController.getInstance().isCameraInitied() && !parentAlert.isDismissed() && !parentAlert.paused && !isHidden) {
+                cancelPendingCameraInit();
+                deviceHasGoodCamera = true;
+                launchInAppCamera(true);
+            } else if (!cameraOpened && cameraView == null) {
+                deviceHasGoodCamera = false;
+            }
+            return;
+        }
+        if (Build.VERSION.SDK_INT >= 23) {
+            if (noCameraPermissions = (activity.checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED)) {
+                if (request) {
+                    try {
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                            activity.requestPermissions(new String[]{Manifest.permission.CAMERA, Manifest.permission.READ_MEDIA_IMAGES, Manifest.permission.READ_MEDIA_VIDEO}, 17);
+                        } else {
+                            activity.requestPermissions(new String[]{Manifest.permission.CAMERA, Manifest.permission.READ_EXTERNAL_STORAGE}, 17);
                         }
+                    } catch (Exception ignore) {
+
                     }
-                    deviceHasGoodCamera = false;
-                } else {
-                    if (request || SharedConfig.hasCameraCache) {
-                        CameraController.getInstance().initCamera(null);
-                    }
-                    deviceHasGoodCamera = CameraController.getInstance().isCameraInitied();
                 }
+                deviceHasGoodCamera = false;
             } else {
                 if (request || SharedConfig.hasCameraCache) {
                     CameraController.getInstance().initCamera(null);
                 }
                 deviceHasGoodCamera = CameraController.getInstance().isCameraInitied();
             }
+        } else {
+            if (request || SharedConfig.hasCameraCache) {
+                CameraController.getInstance().initCamera(null);
+            }
+            deviceHasGoodCamera = CameraController.getInstance().isCameraInitied();
         }
         if ((old != deviceHasGoodCamera || old2 != noCameraPermissions) && adapter != null) {
             adapter.notifyDataSetChanged();
+        }
+        if (old2 != noCameraPermissions) {
+            parentAlert.refreshAttachButtons();
         }
         if (!parentAlert.destroyed && parentAlert.isShowing() && deviceHasGoodCamera && parentAlert.getBackDrawable().getAlpha() != 0 && !cameraOpened) {
             showCamera();
@@ -2735,7 +2900,7 @@ public class ChatAttachAlertPhotoLayout extends ChatAttachAlert.AttachAlertLayou
                         cameraView.invalidateOutline();
                         cameraView.invalidate();
                     }
-                    if (cameraOpened) {
+                    if (cameraOpened && parentAlert.delegate != null) {
                         parentAlert.delegate.onCameraOpened();
                     }
                     if (cameraView != null) {
@@ -2758,12 +2923,15 @@ public class ChatAttachAlertPhotoLayout extends ChatAttachAlert.AttachAlertLayou
                     break;
                 }
             }
-            parentAlert.delegate.onCameraOpened();
+            if (parentAlert.delegate != null) {
+                parentAlert.delegate.onCameraOpened();
+            }
             if (cameraView != null) {
                 cameraView.setSystemUiVisibility(View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN | View.SYSTEM_UI_FLAG_FULLSCREEN);
             }
         }
         cameraOpened = true;
+        updateCameraButton();
         if (cameraView != null) {
             cameraView.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         }
@@ -2972,12 +3140,22 @@ public class ChatAttachAlertPhotoLayout extends ChatAttachAlert.AttachAlertLayou
     }
 
     public void showCamera() {
+        showCameraInternal(false);
+    }
+
+    private void showCameraInternal(boolean forceFromUserAction) {
+        if (!forceFromUserAction && !cameraOpened && !AttachCameraPolicy.shouldAutoStartGalleryCamera(needCamera, NekoConfig.disableInstantCamera, SharedConfig.inappCamera)) {
+            return;
+        }
         if (parentAlert.paused || !mediaEnabled || !CameraView.isCameraAllowed()) {
             return;
         }
         if (cameraView == null) {
             final boolean lazy = NekoConfig.disableInstantCamera || !LiteMode.isEnabled(LiteMode.FLAGS_CHAT);
             cameraView = new CameraViewInternal(getContext(), isCameraFrontfaceBeforeEnteringEditMode != null ? isCameraFrontfaceBeforeEnteringEditMode : parentAlert.openWithFrontFaceCamera, lazy);
+            if (forceFromUserAction && NekoConfig.disableInstantCamera) {
+                cameraView.setBackgroundColor(0xff000000);
+            }
             //if (lazy) {
             //    cameraView.setThumbDrawable(cameraViewItemDecoration.placeholderDrawable);
             //}
@@ -3010,6 +3188,9 @@ public class ChatAttachAlertPhotoLayout extends ChatAttachAlert.AttachAlertLayou
             cameraView.setDelegate(new CameraView.CameraViewDelegate() {
                 @Override
                 public void onCameraInit() {
+                    if (cameraView == null || cameraView.getCameraSession() == null) {
+                        return;
+                    }
                     String current = cameraView.getCameraSession().getCurrentFlashMode();
                     String next = cameraView.getCameraSession().getNextFlashMode();
                     if (current == null || next == null) return;
@@ -3084,32 +3265,44 @@ public class ChatAttachAlertPhotoLayout extends ChatAttachAlert.AttachAlertLayou
     }
 
     public void hideCamera(boolean async) {
-        if (!deviceHasGoodCamera || cameraView == null) {
+        cancelPendingCameraInit();
+        if (cameraView == null) {
+            canSaveCameraPreview = false;
             return;
         }
-        saveLastCameraBitmap();
-        cameraViewItemDecoration.updateBitmap();
-        cameraView.destroy(async, null);
+        final CameraViewInternal viewToRemove = cameraView;
+        cameraView = null;
+        if (AttachCameraPolicy.shouldShowCameraTileInGrid(needCamera, NekoConfig.disableInstantCamera)) {
+            saveLastCameraBitmap(viewToRemove);
+            cameraViewItemDecoration.updateBitmap();
+        }
+        viewToRemove.destroy(async, null);
         if (cameraInitAnimation != null) {
             cameraInitAnimation.cancel();
             cameraInitAnimation = null;
         }
-        AndroidUtilities.runOnUIThread(() -> {
-            parentAlert.getContainer().removeView(cameraView);
-            cameraView = null;
-        }, 300);
+        if (AttachCameraPolicy.shouldReleaseCameraOnClose(NekoConfig.disableInstantCamera)) {
+            parentAlert.getContainer().removeView(viewToRemove);
+            deviceHasGoodCamera = false;
+        } else {
+            AndroidUtilities.runOnUIThread(() -> parentAlert.getContainer().removeView(viewToRemove), 300);
+        }
         canSaveCameraPreview = false;
     }
 
     private void saveLastCameraBitmap() {
-        if (!canSaveCameraPreview) {
+        saveLastCameraBitmap(cameraView);
+    }
+
+    private void saveLastCameraBitmap(CameraViewInternal targetCameraView) {
+        if (!canSaveCameraPreview || targetCameraView == null) {
             return;
         }
         try {
-            TextureView textureView = cameraView.getTextureView();
-            Bitmap bitmap = textureView.getBitmap();
+            TextureView textureView = targetCameraView.getTextureView();
+            Bitmap bitmap = textureView != null ? textureView.getBitmap() : null;
             if (bitmap != null) {
-                Bitmap newBitmap = Bitmap.createBitmap(bitmap, 0, 0, bitmap.getWidth(), bitmap.getHeight(), cameraView.getMatrix(), true);
+                Bitmap newBitmap = Bitmap.createBitmap(bitmap, 0, 0, bitmap.getWidth(), bitmap.getHeight(), targetCameraView.getMatrix(), true);
                 bitmap.recycle();
                 bitmap = newBitmap;
                 Bitmap lastBitmap = Bitmap.createScaledBitmap(bitmap, 80, (int) (bitmap.getHeight() / (bitmap.getWidth() / 80.0f)), true);
@@ -3280,6 +3473,8 @@ public class ChatAttachAlertPhotoLayout extends ChatAttachAlert.AttachAlertLayou
                 }
             }
 
+            final CameraViewInternal closingView = cameraView;
+            final boolean releaseOnClose = AttachCameraPolicy.shouldReleaseCameraOnClose(NekoConfig.disableInstantCamera);
             notificationsLocker.lock();
             AnimatorSet animatorSet = new AnimatorSet();
             animatorSet.playTogether(animators);
@@ -3289,14 +3484,19 @@ public class ChatAttachAlertPhotoLayout extends ChatAttachAlert.AttachAlertLayou
                 @Override
                 public void onAnimationEnd(Animator animator) {
                     notificationsLocker.unlock();
+                    cameraAnimationInProgress = false;
+                    if (cameraView != null && cameraView != closingView) {
+                        return;
+                    }
                     cameraExpanded = false;
                     setAlertKeepScreenOn(false);
-                    setCameraOpenProgress(0f);
-                    cameraAnimationInProgress = false;
+                    if (!releaseOnClose) {
+                        setCameraOpenProgress(0f);
+                    }
                     if (gridView != null) {
                         gridView.invalidate();
                     }
-                    if (cameraView != null) {
+                    if (cameraView != null && !releaseOnClose) {
                         cameraView.invalidateOutline();
                         cameraView.invalidate();
                     }
@@ -3312,19 +3512,24 @@ public class ChatAttachAlertPhotoLayout extends ChatAttachAlert.AttachAlertLayou
                     if (cameraPhotoRecyclerView != null) {
                         cameraPhotoRecyclerView.setVisibility(View.GONE);
                     }
-                    if (cameraView != null) {
+                    if (releaseOnClose) {
+                        hideCamera(true);
+                    } else if (cameraView != null) {
                         cameraView.setFpsLimit(30);
                         cameraView.setSystemUiVisibility(View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN);
                     }
+                    updateCameraButton();
                 }
             });
             animatorSet.start();
         } else {
+            final boolean releaseOnClose = AttachCameraPolicy.shouldReleaseCameraOnClose(NekoConfig.disableInstantCamera);
             cameraExpanded = false;
             setAlertKeepScreenOn(false);
-            setCameraOpenProgress(0f);
+            if (!releaseOnClose) {
+                setCameraOpenProgress(0f);
+            }
             animateCameraValues[0] = 0;
-            setCameraOpenProgress(0);
             cameraPanel.setAlpha(0);
             cameraPanel.setVisibility(View.GONE);
             zoomControlView.setAlpha(0);
@@ -3340,13 +3545,16 @@ public class ChatAttachAlertPhotoLayout extends ChatAttachAlert.AttachAlertLayou
                 }
             }
             cameraOpened = false;
-            if (cameraView != null) {
+            if (releaseOnClose) {
+                hideCamera(true);
+            } else if (cameraView != null) {
                 cameraView.setFpsLimit(30);
                 cameraView.setSystemUiVisibility(View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN);
             }
             if (gridView != null) {
                 gridView.invalidate();
             }
+            updateCameraButton();
         }
         if (cameraView != null) {
             cameraView.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_AUTO);
@@ -4072,9 +4280,13 @@ public class ChatAttachAlertPhotoLayout extends ChatAttachAlert.AttachAlertLayou
             AndroidUtilities.cancelRunOnUIThread(videoRecordRunnable);
             videoRecordRunnable = null;
         }
+        pendingOpenCameraWhenShown = false;
+        pendingOpenCameraAfterPermission = false;
+        cancelPendingCameraInit();
         if (cameraOpened) {
             closeCamera(false);
         }
+        hideCamera(true);
         pagedGalleryIndex = null;
     }
 
@@ -4084,6 +4296,8 @@ public class ChatAttachAlertPhotoLayout extends ChatAttachAlert.AttachAlertLayou
             return;
         }
         if (!requestingPermissions) {
+            pendingOpenCameraWhenShown = false;
+            cancelPendingCameraInit();
             if (cameraView != null && shutterButton.getState() == ShutterButton.State.RECORDING) {
                 resetRecordState();
                 CameraController.getInstance().stopVideoRecording(cameraView.getCameraSession(), false);
@@ -4165,6 +4379,14 @@ public class ChatAttachAlertPhotoLayout extends ChatAttachAlert.AttachAlertLayou
         videoEnabled = hasVideo;
         photoEnabled = hasPhoto;
         documentsEnabled = hasDocuments;
+        pendingOpenCameraWhenShown = false;
+        pendingOpenCameraAfterPermission = false;
+        cancelPendingCameraInit();
+        boolean desiredAdapterCamera = AttachCameraPolicy.shouldShowCameraTileInGrid(needCamera, NekoConfig.disableInstantCamera);
+        boolean adapterCameraChanged = adapter != null && adapter.setNeedCamera(desiredAdapterCamera);
+        if (!AttachCameraPolicy.shouldAutoStartGalleryCamera(needCamera, NekoConfig.disableInstantCamera, SharedConfig.inappCamera) && !cameraOpened && cameraView != null) {
+            hideCamera(true);
+        }
         if (cameraView != null) {
             cameraView.setAlpha(mediaEnabled ? 1.0f : 0.2f);
             cameraView.setEnabled(mediaEnabled);
@@ -4239,6 +4461,11 @@ public class ChatAttachAlertPhotoLayout extends ChatAttachAlert.AttachAlertLayou
                 cameraAttachAdapter.notifyDataSetChanged();
             }
             loadGalleryPhotos();
+        } else if (adapterCameraChanged && adapter != null) {
+            adapter.notifyDataSetChanged();
+        }
+        if (cameraFloatingButton != null) {
+            updateCameraButton(false);
         }
     }
 
@@ -4368,7 +4595,11 @@ public class ChatAttachAlertPhotoLayout extends ChatAttachAlert.AttachAlertLayou
         if (cameraView != null) {
             cameraView.setVisibility(VISIBLE);
         }
-        if (checkCameraWhenShown) {
+        if (pendingOpenCameraWhenShown) {
+            pendingOpenCameraWhenShown = false;
+            checkCameraWhenShown = false;
+            openCameraFromExternalButton();
+        } else if (checkCameraWhenShown) {
             checkCameraWhenShown = false;
             checkCamera(true);
         }
@@ -4409,7 +4640,17 @@ public class ChatAttachAlertPhotoLayout extends ChatAttachAlert.AttachAlertLayou
         headerAnimator = dropDown.animate().alpha(0f).setDuration(150).setInterpolator(CubicBezierInterpolator.EASE_BOTH).withEndAction(() -> dropDownContainer.setVisibility(GONE));
         headerAnimator.start();
 
-        pauseCameraPreview();
+        pendingOpenCameraWhenShown = false;
+        pendingOpenCameraAfterPermission = false;
+        cancelPendingCameraInit();
+        if (AttachCameraPolicy.shouldReleaseCameraOnClose(NekoConfig.disableInstantCamera)) {
+            if (cameraOpened) {
+                closeCamera(false);
+            }
+            hideCamera(true);
+        } else {
+            pauseCameraPreview();
+        }
     }
 
     private void pauseCameraPreview() {
@@ -4425,7 +4666,7 @@ public class ChatAttachAlertPhotoLayout extends ChatAttachAlert.AttachAlertLayou
     private void resumeCameraPreview() {
         try {
             checkCamera(false);
-            if (cameraView != null) {
+            if (cameraView != null && (cameraOpened || AttachCameraPolicy.shouldAutoStartGalleryCamera(needCamera, NekoConfig.disableInstantCamera, SharedConfig.inappCamera))) {
                 CameraController.getInstance().startPreview(cameraView.getCameraSessionObject());
             }
         } catch (Exception e) {
@@ -4599,6 +4840,9 @@ public class ChatAttachAlertPhotoLayout extends ChatAttachAlert.AttachAlertLayou
 
     @Override
     public boolean onDismiss() {
+        pendingOpenCameraWhenShown = false;
+        pendingOpenCameraAfterPermission = false;
+        cancelPendingCameraInit();
         if (cameraAnimationInProgress) {
             return true;
         }
@@ -4881,7 +5125,7 @@ public class ChatAttachAlertPhotoLayout extends ChatAttachAlert.AttachAlertLayou
         private static final int VIEW_TYPE_EMPTY = 7;
 
         private final Context mContext;
-        private final boolean needCamera;
+        private boolean needCamera;
         private boolean hasCamera;
         private boolean hasCameraSpaceRow;
         private final ArrayList<RecyclerListView.Holder> viewsCache = new ArrayList<>(8);
@@ -4893,6 +5137,14 @@ public class ChatAttachAlertPhotoLayout extends ChatAttachAlert.AttachAlertLayou
             mContext = context;
             needCamera = camera;
             setHasStableIds(true);
+        }
+
+        public boolean setNeedCamera(boolean camera) {
+            if (needCamera == camera) {
+                return false;
+            }
+            needCamera = camera;
+            return true;
         }
 
         public void notifyGalleryEntry(int albumPosition, boolean inserted) {
@@ -5091,6 +5343,9 @@ public class ChatAttachAlertPhotoLayout extends ChatAttachAlert.AttachAlertLayou
                 position--;
             }
             if (needCamera && selectedAlbumEntry == galleryAlbumEntry) {
+                position--;
+            }
+            if (showAvatarConstructor) {
                 position--;
             }
             return getPhotoEntryAtPosition(position);
@@ -5312,7 +5567,7 @@ public class ChatAttachAlertPhotoLayout extends ChatAttachAlert.AttachAlertLayou
             if (hasCameraSpaceRow && position > itemsPerRow) {
                 localPosition--;
             }
-            if (needCamera) {
+            if (needCamera && selectedAlbumEntry == galleryAlbumEntry) {
                 localPosition--;
             }
             if (showAvatarConstructor && localPosition == 0) {

@@ -170,6 +170,7 @@ import tw.nekomimi.nekogram.NekoConfig;
 import me.vkryl.android.animator.BoolAnimator;
 import me.vkryl.android.animator.FactorAnimator;
 import me.vkryl.core.BitwiseUtils;
+import tw.nekomimi.nekogram.helpers.ActionConfirmHelper;
 import tw.nekomimi.nekogram.helpers.MessageHelper;
 
 @SuppressLint("ViewConstructor")
@@ -2357,7 +2358,9 @@ public class EmojiView extends FrameLayout implements
                 if (cell.isDisabled()) {
                     return;
                 }
-                cell.disable();
+                if (!ActionConfirmHelper.shouldConfirmSingleTapSticker(NekoConfig.confirmSendSticker, true, false, 0, false)) {
+                    cell.disable();
+                }
                 delegate.onStickerSelected(cell, cell.getSticker(), query, cell.getParentObject(), cell.getSendAnimationData(), true, 0, 0);
             };
             stickersGridView.setOnItemClickListener(stickersOnItemClickListener);

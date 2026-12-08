@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="ProAttachCameraButton">Camera</string>
+    <string name="ProAttachCameraDisableDesc">Do not auto-start the camera in the gallery (keeps the flashlight on). Adds a Camera button to the bottom bar.</string>
+
+    <string name="ProConfirmSectionHeader">Action confirmations</string>
+    <string name="ProConfirmSectionFooter">Protects against accidental calls, sticker or GIF sends, voice/video messages, and clearing or deleting chats.</string>
+    <string name="ProConfirmSendSticker">Confirm sending stickers</string>
+    <string name="ProConfirmSendStickerTitle">Send sticker?</string>
+    <string name="ProConfirmSendStickerMessage">Send this sticker?</string>
+    <string name="ProConfirmSendGif">Confirm sending GIFs</string>
+    <string name="ProConfirmSendGifTitle">Send GIF?</string>
+    <string name="ProConfirmSendGifMessage">Send this GIF?</string>
+    <string name="ProConfirmSendAction">Send</string>
+    <string name="ProConfirmClearOrDeleteChat">Protect clear or delete chat</string>
+    <string name="ProConfirmClearOrDeleteChatDesc">Briefly locks the red confirmation button before clearing history, deleting a chat, or leaving a group.</string>
+    <string name="ProConfirmCallAudioTitle">Voice call</string>
+    <string name="ProConfirmCallVideoTitle">Video call</string>
+    <string name="ProConfirmCallAudioMessage">Start a voice call with **%1$s**?</string>
+    <string name="ProConfirmCallVideoMessage">Start a video call with **%1$s**?</string>
+</resources>

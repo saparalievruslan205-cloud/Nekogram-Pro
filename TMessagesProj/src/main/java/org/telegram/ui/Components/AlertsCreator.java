@@ -177,6 +177,8 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
+import tw.nekomimi.nekogram.NekoConfig;
+import tw.nekomimi.nekogram.helpers.ActionConfirmHelper;
 import tw.nekomimi.nekogram.helpers.PasscodeHelper;
 
 public class AlertsCreator {
@@ -2733,6 +2735,7 @@ public class AlertsCreator {
         }
         boolean canDeleteInbox = !secret && user != null && canRevokeInbox && revokeTimeLimit == 0x7fffffff;
         final boolean[] deleteForAll = new boolean[1];
+        final ActionConfirmHelper.DestructiveButtonGuard[] buttonGuard = new ActionConfirmHelper.DestructiveButtonGuard[1];
         boolean deleteChatForAll = false;
 
         boolean lastMessageIsJoined = false;
@@ -2781,16 +2784,20 @@ public class AlertsCreator {
                 final View button = alertDialog.getButton(AlertDialog.BUTTON_POSITIVE);
                 if (button instanceof TextView) {
                     final TextView buttonTextView = (TextView) button;
+                    final String updatedLabel;
                     if (deleteForAll[0]) {
-                        buttonTextView.setText(getString(ChatObject.isChannelAndNotMegaGroup(chat) ? R.string.ChannelDelete : R.string.DeleteMega));
+                        updatedLabel = getString(ChatObject.isChannelAndNotMegaGroup(chat) ? R.string.ChannelDelete : R.string.DeleteMega);
+                    } else if (chat.monoforum) {
+                        updatedLabel = getString(R.string.LeaveConversationMenu);
+                    } else if (chat.megagroup) {
+                        updatedLabel = getString(R.string.LeaveMega);
                     } else {
-                        if (chat.monoforum) {
-                            buttonTextView.setText(getString(R.string.LeaveConversationMenu));
-                        } else if (chat.megagroup) {
-                            buttonTextView.setText(getString(R.string.LeaveMega));
-                        } else {
-                            buttonTextView.setText(getString(R.string.LeaveChannel));
-                        }
+                        updatedLabel = getString(R.string.LeaveChannel);
+                    }
+                    if (buttonGuard[0] != null) {
+                        buttonGuard[0].updateBaseText(updatedLabel);
+                    } else {
+                        buttonTextView.setText(updatedLabel);
                     }
                 }
             };
@@ -2974,6 +2981,7 @@ public class AlertsCreator {
         TextView button = (TextView) alertDialog.getButton(AlertDialog.BUTTON_POSITIVE);
         if (button != null) {
             ThemeBind.textColor(button, Theme.key_text_RedBold);
+            buttonGuard[0] = ActionConfirmHelper.attachDestructiveButtonDelay(alertDialog, button, actionText, NekoConfig.confirmClearOrDeleteChat);
         }
     }
 
@@ -3035,7 +3043,8 @@ public class AlertsCreator {
             onAppointNewOwner.run();
         });
         builder.setNeutralButton(getString(R.string.Cancel), null);
-        builder.setPositiveButton(getString(channel ? R.string.LeaveChannel : R.string.LeaveMegaMenu), (di, w) -> {
+        final String leaveButtonText = getString(channel ? R.string.LeaveChannel : R.string.LeaveMegaMenu);
+        builder.setPositiveButton(leaveButtonText, (di, w) -> {
             onLeave.run();
         });
         final AlertDialog dialog = builder.create();
@@ -3044,6 +3053,7 @@ public class AlertsCreator {
         final View button = dialog.getButton(AlertDialog.BUTTON_POSITIVE);
         if (button instanceof TextView) {
             ThemeBind.textColor((TextView) button, Theme.key_text_RedBold);
+            ActionConfirmHelper.attachDestructiveButtonDelay(dialog, (TextView) button, leaveButtonText, NekoConfig.confirmClearOrDeleteChat);
         }
     }
 
@@ -3123,6 +3133,7 @@ public class AlertsCreator {
         TextView button = (TextView) alertDialog.getButton(DialogInterface.BUTTON_POSITIVE);
         if (button != null) {
             ThemeBind.textColor(button, Theme.key_text_RedBold);
+            ActionConfirmHelper.attachDestructiveButtonDelay(alertDialog, button, actionText, NekoConfig.confirmClearOrDeleteChat);
         }
     }
 
@@ -3234,72 +3245,21 @@ public class AlertsCreator {
         TextView button = (TextView) alertDialog.getButton(DialogInterface.BUTTON_POSITIVE);
         if (button != null) {
             ThemeBind.textColor(button, Theme.key_text_RedBold);
+            ActionConfirmHelper.attachDestructiveButtonDelay(alertDialog, button, deleteText, NekoConfig.confirmClearOrDeleteChat);
         }
     }
 
     public static void createCallDialogAlert(BaseFragment fragment, TLRPC.User user, boolean videoCall) {
-        if (fragment == null || fragment.getParentActivity() == null || user == null || UserObject.isDeleted(user) || UserConfig.getInstance(fragment.getCurrentAccount()).getClientUserId() == user.id) {
+        if (fragment == null || fragment.getParentActivity() == null || user == null) {
             return;
         }
-
-        final int account = fragment.getCurrentAccount();
-        final Context context = fragment.getParentActivity();
-        final FrameLayout frameLayout = new FrameLayout(context);
-
-        final String title;
-        final String message;
-        if (videoCall) {
-            title = LocaleController.getString(R.string.VideoCallAlertTitle);
-            message = LocaleController.formatString("VideoCallAlert", R.string.VideoCallAlert, UserObject.getUserName(user));
-        } else {
-            title = LocaleController.getString(R.string.CallAlertTitle);
-            message = LocaleController.formatString("CallAlert", R.string.CallAlert, UserObject.getUserName(user));
-        }
-
-        TextView messageTextView = new TextView(context) {
-            @Override
-            public void setText(CharSequence text, BufferType type) {
-                text = Emoji.replaceEmoji(text, getPaint().getFontMetricsInt(), false);
-                super.setText(text, type);
+        ActionConfirmHelper.confirmCall(fragment, user, videoCall, () -> {
+            if (fragment.getParentActivity() == null) {
+                return;
             }
-        };
-        NotificationCenter.listenEmojiLoading(messageTextView);
-        ThemeBind.textColor(messageTextView, Theme.key_dialogTextBlack);
-        messageTextView.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 16);
-        messageTextView.setGravity((LocaleController.isRTL ? Gravity.RIGHT : Gravity.LEFT) | Gravity.TOP);
-        messageTextView.setText(replaceTags(message));
-
-        AvatarDrawable avatarDrawable = new AvatarDrawable();
-        avatarDrawable.setTextSize(dp(12));
-        avatarDrawable.setScaleSize(1f);
-        avatarDrawable.setInfo(fragment.getCurrentAccount(), user);
-
-        BackupImageView imageView = new BackupImageView(context);
-        imageView.setRoundRadius(dp(20));
-        imageView.setForUserOrChat(user, avatarDrawable);
-        frameLayout.addView(imageView, LayoutHelper.createFrame(40, 40, (LocaleController.isRTL ? Gravity.RIGHT : Gravity.LEFT) | Gravity.TOP, 22, 5, 22, 0));
-
-        TextView textView = new TextView(context);
-        ThemeBind.textColor(textView, Theme.key_actionBarDefaultSubmenuItem);
-        textView.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 20);
-        textView.setTypeface(AndroidUtilities.bold());
-        textView.setLines(1);
-        textView.setMaxLines(1);
-        textView.setSingleLine(true);
-        textView.setGravity((LocaleController.isRTL ? Gravity.RIGHT : Gravity.LEFT) | Gravity.CENTER_VERTICAL);
-        textView.setEllipsize(TextUtils.TruncateAt.END);
-        textView.setText(title);
-        frameLayout.addView(textView, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, (LocaleController.isRTL ? Gravity.RIGHT : Gravity.LEFT) | Gravity.TOP, (LocaleController.isRTL ? 21 : 76), 11, (LocaleController.isRTL ? 76 : 21), 0));
-        frameLayout.addView(messageTextView, LayoutHelper.createFrame(LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT, (LocaleController.isRTL ? Gravity.RIGHT : Gravity.LEFT) | Gravity.TOP, 24, 57, 24, 9));
-
-        AlertDialog dialog = new AlertDialog.Builder(context, fragment.getResourceProvider()).setView(frameLayout)
-                .setPositiveButton(LocaleController.getString(R.string.Call), (dialogInterface, i) -> {
-                    final TLRPC.UserFull userFull = fragment.getMessagesController().getUserFull(user.id);
-                    VoIPHelper.startCall(user, videoCall, userFull != null && userFull.video_calls_available, fragment.getParentActivity(), userFull, fragment.getAccountInstance(), true);
-                })
-                .setNegativeButton(LocaleController.getString(R.string.Cancel), null)
-                .create();
-        fragment.showDialog(dialog);
+            final TLRPC.UserFull userFull = fragment.getMessagesController().getUserFull(user.id);
+            VoIPHelper.startCall(user, videoCall, userFull != null && userFull.video_calls_available, fragment.getParentActivity(), userFull, fragment.getAccountInstance(), true);
+        });
     }
 
     public static void createChangeBioAlert(String currentBio, long peerId, Context context, int currentAccount) {

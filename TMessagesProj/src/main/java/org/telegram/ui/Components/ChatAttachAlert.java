@@ -186,6 +186,9 @@ import me.vkryl.android.animator.ListAnimator;
 import me.vkryl.android.animator.ReplaceAnimator;
 import me.vkryl.core.BitwiseUtils;
 
+import tw.nekomimi.nekogram.NekoConfig;
+import tw.nekomimi.nekogram.helpers.AttachCameraPolicy;
+
 public class ChatAttachAlert extends BottomSheet implements NotificationCenter.NotificationCenterDelegate, BottomSheet.BottomSheetDelegateInterface, FactorAnimator.Target {
 
     public static final int LAYOUT_TYPE_PHOTO = 1;
@@ -201,6 +204,7 @@ public class ChatAttachAlert extends BottomSheet implements NotificationCenter.N
     public static final int LAYOUT_TYPE_LINK = 15;
     public static final int LAYOUT_TYPE_RICH = 16;
     public static final int LAYOUT_TYPE_MONEY = 17;
+    public static final int LAYOUT_TYPE_CAMERA = 18;
 
     private static final int ANIMATOR_ID_CAPTION_ABOVE = 0;
     private static final int ANIMATOR_ID_CAPTION_VISIBLE = 1;
@@ -1171,6 +1175,7 @@ public class ChatAttachAlert extends BottomSheet implements NotificationCenter.N
     private float bottomPannelTranslation;
     private final boolean forceDarkTheme;
     private final boolean showingFromDialog;
+    private final boolean needCamera;
 
     protected boolean captionLimitBulletinShown = false;
 
@@ -1207,6 +1212,17 @@ public class ChatAttachAlert extends BottomSheet implements NotificationCenter.N
         public void setTextAndIcon(int id, CharSequence text, GlassTabView.TabAnimation tabAnimation) {
             glassTabView.setText(text);
             glassTabView.setTabAnimation(tabAnimation);
+            currentId = id;
+        }
+
+        public void setTextAndStaticIcon(int id, CharSequence text, int iconRes) {
+            glassTabView.setText(text);
+            glassTabView.setTabAnimation(null);
+            if (glassTabView.getChildCount() > 0 && glassTabView.getChildAt(0) instanceof ImageView) {
+                ((ImageView) glassTabView.getChildAt(0)).setImageResource(iconRes);
+            }
+            glassTabView.setSelected(false, false);
+            glassTabView.updateColorsLottie();
             currentId = id;
         }
 
@@ -1300,6 +1316,7 @@ public class ChatAttachAlert extends BottomSheet implements NotificationCenter.N
     @SuppressLint("ClickableViewAccessibility")
     public ChatAttachAlert(Context context, final @Nullable BaseFragment parentFragment, boolean forceDarkTheme, boolean showingFromDialog, boolean needCamera, Theme.ResourcesProvider resourcesProvider) {
         super(context, false, resourcesProvider);
+        this.needCamera = needCamera;
         occupyNavigationBarWithoutKeyboard = true;
 
         if (parentFragment instanceof ChatActivity) {
@@ -2767,6 +2784,24 @@ public class ChatAttachAlert extends BottomSheet implements NotificationCenter.N
                         showLayout(restrictedLayout = new ChatAttachRestrictedLayout(1, this, getContext(), resourcesProvider));
                     }
                     showLayout(photoLayout);
+                } else if (num == LAYOUT_TYPE_CAMERA) {
+                    if (!photosEnabled && !videosEnabled) {
+                        if (!checkCanRemoveRestrictionsByBoosts()) {
+                            showLayout(restrictedLayout = new ChatAttachRestrictedLayout(1, this, getContext(), resourcesProvider));
+                        }
+                        return;
+                    }
+                    if (photoLayout != null) {
+                        if (currentAttachLayout == photoLayout && nextAttachLayout == null) {
+                            photoLayout.openCameraFromExternalButton();
+                        } else {
+                            photoLayout.requestOpenCameraWhenShown();
+                            if (nextAttachLayout != photoLayout) {
+                                showLayout(photoLayout);
+                            }
+                        }
+                    }
+                    return;
                 } else if (num == LAYOUT_TYPE_MONEY) {
                     if (gramLayout == null && baseFragment instanceof ChatActivity) {
                         final TLRPC.User recipient = ((ChatActivity) baseFragment).getCurrentUser();
@@ -2926,6 +2961,22 @@ public class ChatAttachAlert extends BottomSheet implements NotificationCenter.N
             }
         });
         buttonsRecyclerView.setOnItemLongClickListener((view, position) -> {
+            if (view instanceof AttachButton && Integer.valueOf(LAYOUT_TYPE_CAMERA).equals(view.getTag())) {
+                if (destroyed) {
+                    return false;
+                }
+                if (!photosEnabled && !videosEnabled) {
+                    if (!checkCanRemoveRestrictionsByBoosts()) {
+                        showLayout(restrictedLayout = new ChatAttachRestrictedLayout(1, this, getContext(), resourcesProvider));
+                    }
+                    return true;
+                }
+                if (delegate != null) {
+                    delegate.didPressedButton(0, false, true, 0, 0, 0, isCaptionAbove(), false, 0);
+                    return true;
+                }
+                return false;
+            }
             if (view instanceof AttachBotButton) {
                 AttachBotButton button = (AttachBotButton) view;
                 if (destroyed || button.currentUser == null) {
@@ -4664,7 +4715,7 @@ public class ChatAttachAlert extends BottomSheet implements NotificationCenter.N
             actionBar.closeSearchField();
         }
         currentAttachLayout.onHide();
-        if (nextAttachLayout == photoLayout) {
+        if (nextAttachLayout == photoLayout && AttachCameraPolicy.shouldAutoStartGalleryCamera(needCamera, NekoConfig.disableInstantCamera, SharedConfig.inappCamera)) {
             photoLayout.setCheckCameraWhenShown(true);
         }
         nextAttachLayout.onShow(currentAttachLayout);
@@ -6280,12 +6331,15 @@ public class ChatAttachAlert extends BottomSheet implements NotificationCenter.N
             setCaptionAbove(captionAbove, false);
             updateDoneItemEnabled();
         }
-        if (currentAttachLayout != photoLayout) {
+        if (currentAttachLayout != photoLayout && AttachCameraPolicy.shouldAutoStartGalleryCamera(needCamera, NekoConfig.disableInstantCamera, SharedConfig.inappCamera)) {
             photoLayout.setCheckCameraWhenShown(true);
         }
         updateCountButton(0);
 
         buttonsAdapter.notifyDataSetChanged();
+        if (photoLayout != null) {
+            photoLayout.updateCameraButton(false);
+        }
         getCommentView().setText("");
         buttonsLayoutManager.scrollToPositionWithOffset(0, 1000000);
     }
@@ -6378,6 +6432,9 @@ public class ChatAttachAlert extends BottomSheet implements NotificationCenter.N
         storyMediaPicker = true;
         typeButtonsAvailable = false;
         selectedTextView.setText(getString(R.string.ChoosePhotoOrVideo));
+        if (photoLayout != null) {
+            photoLayout.updateCameraButton();
+        }
     }
 
     public void enableStickerMode(Utilities.Callback2<String, TLRPC.InputDocument> customStickerHandler) {
@@ -6397,6 +6454,9 @@ public class ChatAttachAlert extends BottomSheet implements NotificationCenter.N
             optionsItem.setScaleX(1f);
             optionsItem.setScaleY(1f);
         }
+        if (photoLayout != null) {
+            photoLayout.updateCameraButton();
+        }
     }
 
     private ChatAttachAlertLocationLayout.LocationActivityDelegate locationActivityDelegate;
@@ -6413,6 +6473,12 @@ public class ChatAttachAlert extends BottomSheet implements NotificationCenter.N
         if (optionsItem != null) {
             selectedTextView.setTranslationY(0);
             optionsItem.setVisibility(View.GONE);
+        }
+        if (buttonsAdapter != null) {
+            buttonsAdapter.notifyDataSetChanged();
+        }
+        if (photoLayout != null) {
+            photoLayout.updateCameraButton();
         }
     }
 
@@ -6431,6 +6497,12 @@ public class ChatAttachAlert extends BottomSheet implements NotificationCenter.N
         if (optionsItem != null) {
             selectedTextView.setTranslationY(0);
             optionsItem.setVisibility(View.GONE);
+        }
+        if (buttonsAdapter != null) {
+            buttonsAdapter.notifyDataSetChanged();
+        }
+        if (photoLayout != null) {
+            photoLayout.updateCameraButton();
         }
     }
 
@@ -6557,16 +6629,44 @@ public class ChatAttachAlert extends BottomSheet implements NotificationCenter.N
     }
 
 
+    public boolean isTypeButtonsAvailable() {
+        return typeButtonsAvailable;
+    }
+
+    public boolean hasGalleryButtonInBottomBar() {
+        return buttonsAdapter != null && buttonsAdapter.hasGalleryButton();
+    }
+
+    public void refreshAttachButtons() {
+        if (buttonsAdapter != null) {
+            buttonsAdapter.notifyDataSetChanged();
+        }
+        if (photoLayout != null) {
+            photoLayout.updateCameraButton();
+        }
+    }
+
     private static boolean checkPhotoAndCameraPermission(Context context) {
         if (Build.VERSION.SDK_INT >= 33) {
-            return ContextCompat.checkSelfPermission(context, Manifest.permission.READ_MEDIA_IMAGES) == PackageManager.PERMISSION_GRANTED
-                && ContextCompat.checkSelfPermission(context, Manifest.permission.READ_MEDIA_VIDEO) == PackageManager.PERMISSION_GRANTED
-                && ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED;
+            boolean hasMedia = ContextCompat.checkSelfPermission(context, Manifest.permission.READ_MEDIA_IMAGES) == PackageManager.PERMISSION_GRANTED
+                && ContextCompat.checkSelfPermission(context, Manifest.permission.READ_MEDIA_VIDEO) == PackageManager.PERMISSION_GRANTED;
+            if (!hasMedia && Build.VERSION.SDK_INT >= 34) {
+                hasMedia = ContextCompat.checkSelfPermission(context, Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED) == PackageManager.PERMISSION_GRANTED;
+            }
+            if (!hasMedia) {
+                return false;
+            }
+            return !AttachCameraPolicy.shouldRequireCameraPermissionForGalleryBadge(NekoConfig.disableInstantCamera)
+                || ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED;
         } else if (Build.VERSION.SDK_INT >= 23) {
             return ContextCompat.checkSelfPermission(context, Manifest.permission.READ_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED;
         }
 
         return true;
+    }
+
+    private static boolean checkCameraPermission(Context context) {
+        return Build.VERSION.SDK_INT < 23 || ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED;
     }
 
     private static boolean checkPhotoAndDocumentsPermission(Context context) {
@@ -6673,6 +6773,7 @@ public class ChatAttachAlert extends BottomSheet implements NotificationCenter.N
 
         private Context mContext;
         private int galleryButton;
+        private int cameraButton;
 
         private int attachBotsStartRow;
         private int attachBotsEndRow;
@@ -6727,6 +6828,10 @@ public class ChatAttachAlert extends BottomSheet implements NotificationCenter.N
                         attachButton.setTextAndIcon(1, getString(R.string.ChatGallery), GlassTabView.TabAnimation.GALLERY);
                         attachButton.setTag(1);
                         err = !checkPhotoAndCameraPermission(mContext);
+                    } else if (position == cameraButton) {
+                        attachButton.setTextAndStaticIcon(LAYOUT_TYPE_CAMERA, getString(R.string.ProAttachCameraButton), R.drawable.outline_attach_camera_24);
+                        attachButton.setTag(LAYOUT_TYPE_CAMERA);
+                        err = !checkCameraPermission(mContext);
                     } else if (position == moneyButton) {
                         attachButton.setTextAndIcon(LAYOUT_TYPE_MONEY, getString(R.string.WalletAttachMoney), GlassTabView.TabAnimation.GRAM);
                         attachButton.setTag(LAYOUT_TYPE_MONEY);
@@ -6810,10 +6915,21 @@ public class ChatAttachAlert extends BottomSheet implements NotificationCenter.N
             return count;
         }
 
+        public boolean hasGalleryButton() {
+            return galleryButton != -1;
+        }
+
+        private void maybeAddCameraButton() {
+            if (AttachCameraPolicy.shouldShowBottomBarCameraButton(needCamera, NekoConfig.disableInstantCamera, typeButtonsAvailable, galleryButton != -1)) {
+                cameraButton = buttonsCount++;
+            }
+        }
+
         @Override
         public void notifyDataSetChanged() {
             buttonsCount = 0;
             galleryButton = -1;
+            cameraButton = -1;
             documentButton = -1;
             moneyButton = -1;
             musicButton = -1;
@@ -6832,6 +6948,7 @@ public class ChatAttachAlert extends BottomSheet implements NotificationCenter.N
 
             if (isPollAttach) {
                 galleryButton = buttonsCount++;
+                maybeAddCameraButton();
                 if (pollAllowedLayouts == 0 || BitwiseUtils.hasFlag(pollAllowedLayouts, 1 << LAYOUT_TYPE_DOCUMENTS)) {
                     documentButton = buttonsCount++;
                 }
@@ -6852,6 +6969,7 @@ public class ChatAttachAlert extends BottomSheet implements NotificationCenter.N
                 }
             } else if (!(baseFragment instanceof ChatActivity)) {
                 galleryButton = buttonsCount++;
+                maybeAddCameraButton();
                 documentButton = buttonsCount++;
                 if (allowEnterCaption) {
                     musicButton = buttonsCount++;
@@ -6859,11 +6977,13 @@ public class ChatAttachAlert extends BottomSheet implements NotificationCenter.N
             } else if (editingMessageObject != null) {
                 if (editType == EDITMEDIA_TYPE_ANY) {
                     galleryButton = buttonsCount++;
+                    maybeAddCameraButton();
                     documentButton = buttonsCount++;
                     musicButton = buttonsCount++;
                 } else {
                     if (editType == EDITMEDIA_TYPE_PHOTOVIDEO) {
                         galleryButton = buttonsCount++;
+                        maybeAddCameraButton();
                     }
                     if (editType == EDITMEDIA_TYPE_FILE) {
                         documentButton = buttonsCount++;
@@ -6877,6 +6997,7 @@ public class ChatAttachAlert extends BottomSheet implements NotificationCenter.N
                 TLRPC.Chat chat = baseFragment instanceof ChatActivity ? ((ChatActivity) baseFragment).getCurrentChat() : null;
                 final boolean paidUser = user != null && ((ChatActivity) baseFragment).getMessagesController().getSendPaidMessagesStars(user.id) > 0;
                 galleryButton = buttonsCount++;
+                maybeAddCameraButton();
                 documentButton = buttonsCount++;
                 if (MessagesController.getInstance(currentAccount).config.walletAvailable.get() && ((ChatActivity) baseFragment).getChatMode() == ChatActivity.MODE_DEFAULT && isMoneyTabRecipient(user)) {
                     moneyButton = buttonsCount++;

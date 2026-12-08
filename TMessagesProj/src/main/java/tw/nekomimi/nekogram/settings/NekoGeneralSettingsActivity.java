@@ -180,7 +180,7 @@ public class NekoGeneralSettingsActivity extends BaseNekoSettingsActivity {
 
         items.add(UItem.asHeader(LocaleController.getString(R.string.General)));
         items.add(UItem.asCheck(hideSponsoredRow, LocaleController.getString(R.string.HideSponsored)).slug("hideSponsored").setChecked(NekoConfig.hideSponsored));
-        items.add(UItem.asCheck(disabledInstantCameraRow, LocaleController.getString(R.string.DisableInstantCamera)).slug("disabledInstantCamera").setChecked(NekoConfig.disableInstantCamera));
+        items.add(UItem.asCheck(disabledInstantCameraRow, LocaleController.getString(R.string.DisableInstantCamera), LocaleController.getString(R.string.ProAttachCameraDisableDesc)).slug("disabledInstantCamera").setChecked(NekoConfig.disableInstantCamera));
         items.add(UItem.asCheck(askBeforeCallRow, LocaleController.getString(R.string.AskBeforeCalling)).slug("askBeforeCall").setChecked(NekoConfig.askBeforeCall));
         items.add(UItem.asCheck(openArchiveOnPullRow, LocaleController.getString(R.string.OpenArchiveOnPull)).slug("openArchiveOnPull").setChecked(NekoConfig.openArchiveOnPull));
         items.add(UItem.asShadow(null));
@@ -261,6 +261,7 @@ public class NekoGeneralSettingsActivity extends BaseNekoSettingsActivity {
             }
         } else if (id == askBeforeCallRow) {
             NekoConfig.toggleAskBeforeCall();
+            item.setChecked(NekoConfig.askBeforeCall);
             if (view instanceof TextCheckCell) {
                 ((TextCheckCell) view).setChecked(NekoConfig.askBeforeCall);
             }
@@ -394,5 +395,12 @@ public class NekoGeneralSettingsActivity extends BaseNekoSettingsActivity {
     public void onResume() {
         super.onResume();
         updateLanguageItems();
+        if (listView != null) {
+            var askCallItem = listView.findItemByItemId(askBeforeCallRow);
+            if (askCallItem != null && askCallItem.checked != NekoConfig.askBeforeCall) {
+                askCallItem.setChecked(NekoConfig.askBeforeCall);
+                notifyItemChanged(askBeforeCallRow, PARTIAL);
+            }
+        }
     }
 }

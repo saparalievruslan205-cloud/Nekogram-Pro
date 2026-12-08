@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="ProAttachCameraButton">Камера</string>
+    <string name="ProAttachCameraDisableDesc">Не запускать камеру автоматически в галерее (сохраняет фонарик включённым). Добавляет кнопку «Камера» в нижнюю панель.</string>
+
+    <string name="ProConfirmSectionHeader">Подтверждение действий</string>
+    <string name="ProConfirmSectionFooter">Защищает от случайных звонков, отправки стикеров, GIF, голосовых/кружков, а также очистки или удаления чатов.</string>
+    <string name="ProConfirmSendSticker">Подтверждать отправку стикеров</string>
+    <string name="ProConfirmSendStickerTitle">Отправить стикер?</string>
+    <string name="ProConfirmSendStickerMessage">Отправить этот стикер?</string>
+    <string name="ProConfirmSendGif">Подтверждать отправку GIF</string>
+    <string name="ProConfirmSendGifTitle">Отправить GIF?</string>
+    <string name="ProConfirmSendGifMessage">Отправить этот GIF?</string>
+    <string name="ProConfirmSendAction">Отправить</string>
+    <string name="ProConfirmClearOrDeleteChat">Защита при очистке и удалении чатов</string>
+    <string name="ProConfirmClearOrDeleteChatDesc">Кратко блокирует красную кнопку подтверждения при очистке истории, удалении чата или выходе из группы.</string>
+    <string name="ProConfirmCallAudioTitle">Аудиозвонок</string>
+    <string name="ProConfirmCallVideoTitle">Видеозвонок</string>
+    <string name="ProConfirmCallAudioMessage">Начать аудиозвонок с **%1$s**?</string>
+    <string name="ProConfirmCallVideoMessage">Начать видеозвонок с **%1$s**?</string>
+</resources>
