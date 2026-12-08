@@ -348,6 +348,7 @@ import tw.nekomimi.nekogram.helpers.LensHelper;
 import tw.nekomimi.nekogram.helpers.MessageHelper;
 import tw.nekomimi.nekogram.helpers.QrHelper;
 import tw.nekomimi.nekogram.helpers.WebpageHelper;
+import tw.nekomimi.nekogram.playback.MediaPlaybackResumeStore;
 import tw.nekomimi.nekogram.streaming.MediaStreamingProvider;
 import me.vkryl.android.animator.BoolAnimator;
 import me.vkryl.android.animator.FactorAnimator;
@@ -1099,6 +1100,11 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
     private float seekToProgressPending;
     private String shouldSavePositionForCurrentVideo;
     private String shouldSavePositionForCurrentVideoShortTerm;
+    private String proResumeKeyForCurrentVideo;
+    private long proResumePendingSeekMs = -1L;
+    private boolean proResumeBulletinShown;
+    private boolean proResumeCompleted;
+    private Bulletin proResumeBulletin;
     private static final HashMap<String, SavedVideoPosition> savedVideoPositions = new HashMap<>();
     private long lastSaveTime;
     private float seekToProgressPending2;
@@ -1348,6 +1354,9 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
             String url = ((URLSpan) link).getURL();
             if (url.startsWith("video")) {
                 if (videoPlayer != null && currentMessageObject != null) {
+                    proResumePendingSeekMs = -1L;
+                    proResumeCompleted = false;
+                    dismissProResumeBulletin();
                     int seconds = Utilities.parseInt(url);
                     if (videoPlayer.getDuration() == C.TIME_UNSET) {
                         seekToProgressPending = seconds / (float) currentMessageObject.getDuration();
@@ -1634,6 +1643,7 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
                             });
                         }
                     }
+                    saveProResumeProgress(false);
                     updateVideoPlayerTime();
                 }
 //                    if (!videoPlayer.isLooping() && videoPlayer.getDuration() != C.TIME_UNSET) {
@@ -9089,6 +9099,8 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
         if (videoPlayer == null || !textureUploaded || changingTextureView || switchingInlineMode || isInline) {
             return;
         }
+        saveProResumeProgress(true);
+        dismissProResumeBulletin();
         if (PipInstance != null) {
             PipInstance.destroyPhotoViewer();
         }
@@ -10349,7 +10361,9 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
             if (currentMessageObject != null && videoPlayer != null) {
                 videoPreviewFrame.open(currentMessageObject, videoPlayer);
             }
-            if (seekToProgressPending != 0) {
+            if (playbackState == ExoPlayer.STATE_READY && proResumePendingSeekMs > 0 && videoPlayer != null) {
+                applyProResumeSeekIfReady();
+            } else if (seekToProgressPending != 0 && proResumePendingSeekMs <= 0) {
                 seekVideoOrWebToProgress(seekToProgressPending);
                 seekToProgressPending = 0;
                 if (currentMessageObject != null && !FileLoader.getInstance(currentMessageObject.currentAccount).isLoadingVideoAny(currentMessageObject.getDocument())) {
@@ -10383,6 +10397,13 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
         if ((videoPlayer != null ? videoPlayer.isPlaying() : photoViewerWebView.isPlaying()) && playbackState != ExoPlayer.STATE_ENDED) {
             if (!isPlaying) {
                 isPlaying = true;
+                if (proResumeCompleted && videoPlayer != null) {
+                    long d = videoPlayer.getDuration();
+                    long p = videoPlayer.getCurrentPosition();
+                    if (d != C.TIME_UNSET && d > 0 && !MediaPlaybackResumeStore.isCompleted(p, d)) {
+                        proResumeCompleted = false;
+                    }
+                }
                 photoProgressViews[0].setBackgroundState(isCurrentVideo ? PROGRESS_NONE : PROGRESS_PAUSE, false, true);
                 photoProgressViews[0].setIndexedAlpha(1, !isCurrentVideo && (!isAccessibilityEnabled() || playerWasPlaying) && ((playerAutoStarted && !playerWasPlaying) || !isActionBarVisible) ? 0f : 1f, false);
                 playerWasPlaying = true;
@@ -10414,6 +10435,7 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
                         containerView.invalidate();
                     }
                 } else {
+                    clearProResumeForCurrentVideo(true);
                     videoPlayerSeekbar.setProgress(0.0f);
                     videoPlayerSeekbarView.invalidate();
                     if (!inPreview && videoTimelineViewContainer.getVisibility() == View.VISIBLE) {
@@ -10430,6 +10452,8 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
                 if (pipSession != null) {
                     pipSession.onVideoCompleted();
                 }
+            } else if (!playWhenReady) {
+                saveProResumeProgress(true);
             }
         }
         invalidatePipSession();
@@ -10447,10 +10471,132 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
     }
 
     private void pauseVideoOrWeb() {
+        saveProResumeProgress(true);
         if (videoPlayer != null) {
             videoPlayer.pause();
         } else if (photoViewerWebView != null) {
             photoViewerWebView.pauseVideo();
+        }
+    }
+
+    private boolean isProResumeEligibleVideo(MessageObject messageObject, boolean preview, boolean livePhoto) {
+        if (messageObject == null || isCurrentVideo || preview || livePhoto || centerImageIsLivePhoto || !imagesArrLocals.isEmpty()) {
+            return false;
+        }
+        if (photoViewerWebView != null && photoViewerWebView.isControllable()) {
+            return false;
+        }
+        if (messageObject.isGif() || messageObject.isRoundVideo() || messageObject.isLivePhoto() || messageObject.isSponsored()) {
+            return false;
+        }
+        return messageObject.isVideo() || MessageObject.isVideoDocument(messageObject.getDocument());
+    }
+
+    private void saveProResumeProgress(boolean immediate) {
+        if (proResumeKeyForCurrentVideo == null || proResumeCompleted || proResumePendingSeekMs > 0 || seekToProgressPending != 0 || videoPlayer == null || isCurrentVideo || inPreview) {
+            return;
+        }
+        long durationMs = videoPlayer.getDuration();
+        long positionMs = videoPlayer.getCurrentPosition();
+        if (durationMs == C.TIME_UNSET || durationMs <= 0 || positionMs < 0) {
+            return;
+        }
+        if (immediate) {
+            MediaPlaybackResumeStore.getInstance().savePositionImmediate(proResumeKeyForCurrentVideo, positionMs, durationMs);
+        } else {
+            MediaPlaybackResumeStore.getInstance().recordProgress(proResumeKeyForCurrentVideo, positionMs, durationMs);
+        }
+    }
+
+    private void clearProResumeForCurrentVideo(boolean markCompleted) {
+        if (markCompleted) {
+            proResumeCompleted = true;
+        }
+        proResumePendingSeekMs = -1L;
+        dismissProResumeBulletin();
+        if (proResumeKeyForCurrentVideo != null) {
+            MediaPlaybackResumeStore.getInstance().clear(proResumeKeyForCurrentVideo);
+        }
+        if (shouldSavePositionForCurrentVideoShortTerm != null) {
+            savedVideoPositions.remove(shouldSavePositionForCurrentVideoShortTerm);
+        }
+        if (shouldSavePositionForCurrentVideo != null) {
+            final String legacyKey = shouldSavePositionForCurrentVideo;
+            Utilities.globalQueue.postRunnable(() -> {
+                if (ApplicationLoader.applicationContext != null) {
+                    ApplicationLoader.applicationContext.getSharedPreferences("media_saved_pos", Activity.MODE_PRIVATE).edit().remove(legacyKey).apply();
+                }
+            });
+        }
+    }
+
+    private void applyProResumeSeekIfReady() {
+        if (videoPlayer == null || proResumePendingSeekMs <= 0) {
+            return;
+        }
+        long durationMs = videoPlayer.getDuration();
+        if (durationMs == C.TIME_UNSET || durationMs <= 0) {
+            return;
+        }
+        long targetMs = proResumePendingSeekMs;
+        proResumePendingSeekMs = -1L;
+        seekToProgressPending = 0;
+        if (!MediaPlaybackResumeStore.isEligibleDuration(durationMs)
+                || targetMs >= durationMs
+                || MediaPlaybackResumeStore.isCompleted(targetMs + MediaPlaybackResumeStore.RESUME_BACKOFF_MS, durationMs)) {
+            if (proResumeKeyForCurrentVideo != null) {
+                MediaPlaybackResumeStore.getInstance().clear(proResumeKeyForCurrentVideo);
+            }
+            if (videoPlayerSeekbar != null) {
+                videoPlayerSeekbar.setProgress(0f);
+            }
+            return;
+        }
+        videoPlayer.seekTo(targetMs);
+        if (videoPlayerSeekbar != null) {
+            videoPlayerSeekbar.setProgress(Math.min(1f, Math.max(0f, targetMs / (float) durationMs)));
+        }
+        if (currentMessageObject != null && !FileLoader.getInstance(currentMessageObject.currentAccount).isLoadingVideoAny(currentMessageObject.getDocument())) {
+            skipFirstBufferingProgress = true;
+        }
+        showProResumeBulletin(targetMs, proResumeKeyForCurrentVideo);
+    }
+
+    private void showProResumeBulletin(long resumedPositionMs, final String resumeKey) {
+        if (proResumeBulletinShown || containerView == null || isInline || (!isVisible && !isVisibleOrAnimating) || resumeKey == null) {
+            return;
+        }
+        proResumeBulletinShown = true;
+        dismissProResumeBulletin();
+        String text = LocaleController.formatString(R.string.ProResumeContinuedFrom, MediaPlaybackResumeStore.formatTimestamp(resumedPositionMs));
+        String actionText = LocaleController.getString(R.string.ProResumeStartOver);
+        proResumeBulletin = BulletinFactory.of(containerView, new DarkThemeResourceProvider())
+                .createSimpleBulletin(R.raw.info, text, actionText, Bulletin.DURATION_LONG, () -> {
+                    MediaPlaybackResumeStore.getInstance().clear(resumeKey);
+                    if (shouldSavePositionForCurrentVideoShortTerm != null) {
+                        savedVideoPositions.remove(shouldSavePositionForCurrentVideoShortTerm);
+                    }
+                    if (videoPlayer != null && TextUtils.equals(proResumeKeyForCurrentVideo, resumeKey)) {
+                        proResumePendingSeekMs = -1L;
+                        seekToProgressPending = 0;
+                        proResumeCompleted = false;
+                        videoPlayer.seekTo(0);
+                        if (videoPlayerSeekbar != null) {
+                            videoPlayerSeekbar.setProgress(0f);
+                        }
+                        if (videoPlayerSeekbarView != null) {
+                            videoPlayerSeekbarView.invalidate();
+                        }
+                        updateVideoPlayerTime();
+                    }
+                })
+                .show(true);
+    }
+
+    private void dismissProResumeBulletin() {
+        if (proResumeBulletin != null) {
+            proResumeBulletin.hide();
+            proResumeBulletin = null;
         }
     }
 
@@ -10855,14 +11001,41 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
 
         shouldSavePositionForCurrentVideo = null;
         shouldSavePositionForCurrentVideoShortTerm = null;
+        proResumeKeyForCurrentVideo = null;
+        proResumePendingSeekMs = -1L;
+        proResumeBulletinShown = false;
+        proResumeCompleted = false;
+        dismissProResumeBulletin();
         lastSaveTime = 0;
+        final boolean proResumeEnabled = MediaPlaybackResumeStore.getInstance().isEnabled();
+        final boolean proResumeEligible = proResumeEnabled && isProResumeEligibleVideo(currentMessageObject, preview, livePhoto);
+        final long proMetaDurationMs = currentMessageObject != null ? Math.max(0L, Math.round(currentMessageObject.getDuration() * 1000.0)) : 0L;
+        final boolean proResumeOwnsVideo = proResumeEligible && MediaPlaybackResumeStore.isEligibleDuration(proMetaDurationMs);
+        if (proResumeEligible) {
+            proResumeKeyForCurrentVideo = MediaPlaybackResumeStore.buildKey(currentMessageObject);
+        }
         if (newPlayerCreated) {
             seekToProgressPending = seekToProgressPending2;
+            final boolean hasExplicitStartSeek = (currentMessageObject != null && currentMessageObject.forceSeekTo >= 0)
+                    || seekToProgressPending > 0f
+                    || videoByteOffset > 0L;
             videoPlayerSeekbar.setProgress(0);
             videoTimelineView.setProgress(videoTimelineView.getLeftProgress());
             videoPlayerSeekbar.setBufferedProgress(0);
 
-            if (currentMessageObject != null) {
+            if (proResumeEligible && !hasExplicitStartSeek && proResumeKeyForCurrentVideo != null) {
+                long savedResumeMs = MediaPlaybackResumeStore.getInstance().getResumePositionMs(proResumeKeyForCurrentVideo, proMetaDurationMs);
+                if (savedResumeMs > 0L) {
+                    proResumePendingSeekMs = savedResumeMs;
+                    if (proMetaDurationMs > 0L) {
+                        float resumeProgress = Math.min(0.99f, Math.max(0f, savedResumeMs / (float) proMetaDurationMs));
+                        seekToProgressPending = resumeProgress;
+                        videoPlayerSeekbar.setProgress(resumeProgress);
+                    }
+                }
+            }
+
+            if (currentMessageObject != null && !proResumeOwnsVideo && proResumePendingSeekMs <= 0L) {
                 final int duration = (int) currentMessageObject.getDuration();
                 final String name = currentMessageObject.getFileNameFast();
                 if (!TextUtils.isEmpty(name)) {
@@ -10918,8 +11091,18 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
         loopItem.setSelectorColor(playerLooping ? 0x0F73B4EC : 0x0fffffff);
 
         if (currentMessageObject != null && currentMessageObject.forceSeekTo >= 0) {
+            proResumePendingSeekMs = -1L;
             seekToProgressPending = currentMessageObject.forceSeekTo;
             currentMessageObject.forceSeekTo = -1;
+        } else if (!newPlayerCreated && playerInjected && proResumeEligible && proResumeKeyForCurrentVideo != null && videoPlayer != null && videoPlayer.getCurrentPosition() < MediaPlaybackResumeStore.MIN_SAVE_POSITION_MS && seekToProgressPending == 0f) {
+            long injectedDuration = videoPlayer.getDuration() != C.TIME_UNSET && videoPlayer.getDuration() > 0 ? videoPlayer.getDuration() : proMetaDurationMs;
+            long savedResumeMs = MediaPlaybackResumeStore.getInstance().getResumePositionMs(proResumeKeyForCurrentVideo, injectedDuration);
+            if (savedResumeMs > 0L) {
+                proResumePendingSeekMs = savedResumeMs;
+                if (videoPlayer.getPlaybackState() == ExoPlayer.STATE_READY) {
+                    applyProResumeSeekIfReady();
+                }
+            }
         }
 
         if (currentBotInlineResult != null && (currentBotInlineResult.type.equals("video") || MessageObject.isVideoDocument(currentBotInlineResult.document))) {
@@ -11170,6 +11353,7 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
             cancelVideoPlayRunnable();
             AndroidUtilities.cancelRunOnUIThread(setLoadingRunnable);
             AndroidUtilities.cancelRunOnUIThread(hideActionBarRunnable);
+            saveProResumeProgress(true);
             if (shouldSavePositionForCurrentVideoShortTerm != null) {
                 final float progress = videoPlayer.getCurrentPosition() / (float) videoPlayer.getDuration();
                 savedVideoPositions.put(shouldSavePositionForCurrentVideoShortTerm, new SavedVideoPosition(progress, SystemClock.elapsedRealtime()));
@@ -11182,6 +11366,11 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
         } else {
             playerWasPlaying = false;
         }
+        dismissProResumeBulletin();
+        proResumeKeyForCurrentVideo = null;
+        proResumePendingSeekMs = -1L;
+        proResumeBulletinShown = false;
+        proResumeCompleted = false;
         if (photoViewerWebView != null) {
             AndroidUtilities.cancelRunOnUIThread(hideActionBarRunnable);
             if (shouldSavePositionForCurrentVideoShortTerm != null) {
@@ -18327,6 +18516,11 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
 
         shouldSavePositionForCurrentVideo = null;
         shouldSavePositionForCurrentVideoShortTerm = null;
+        proResumeKeyForCurrentVideo = null;
+        proResumePendingSeekMs = -1L;
+        proResumeBulletinShown = false;
+        proResumeCompleted = false;
+        dismissProResumeBulletin();
         lastSaveTime = 0;
         seekToProgressPending = seekToProgressPending2;
         videoPlayerSeekbar.setProgress(0);
@@ -19117,6 +19311,7 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
         if (videoPlayer != null && playerLooping) {
             videoPlayer.setLooping(allowLoopingOnPause());
         }
+        saveProResumeProgress(true);
         if (NekoConfig.autoPauseVideo && videoPlayer != null && videoPlayer.isPlaying()) {
             pausedOnPause = true;
             videoPlayer.pause();
@@ -19128,6 +19323,7 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
     }
 
     public void onStop() {
+        saveProResumeProgress(true);
         // the app went to the background without picture-in-picture: the video must not keep playing there
         if (AndroidUtilities.isInPictureInPictureMode(parentActivity)) {
             return;

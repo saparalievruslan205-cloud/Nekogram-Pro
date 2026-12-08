@@ -144,6 +144,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import tw.nekomimi.nekogram.SaveToDownloadReceiver;
 import tw.nekomimi.nekogram.NekoConfig;
 import tw.nekomimi.nekogram.helpers.VoiceEnhancementsHelper;
+import tw.nekomimi.nekogram.playback.MediaPlaybackResumeStore;
 
 public class MediaController implements AudioManager.OnAudioFocusChangeListener, NotificationCenter.NotificationCenterDelegate, SensorEventListener {
 
@@ -1134,6 +1135,9 @@ public class MediaController implements AudioManager.OnAudioFocusChangeListener,
     private boolean isStreamingCurrentAudio;
     private int playerNum;
     private String shouldSavePositionForCurrentAudio;
+    private String proResumeKeyForCurrentAudio;
+    private long proResumePendingSeekMs = -1L;
+    private boolean proResumeAudioCompleted;
     private long lastSaveTime;
     private float currentPlaybackSpeed = 1.0f;
     private float currentMusicPlaybackSpeed = 1.0f;
@@ -1754,7 +1758,7 @@ public class MediaController implements AudioManager.OnAudioFocusChangeListener,
                                         progress = audioPlayer.getCurrentPosition();
                                         value = duration >= 0 ? (progress / (float) duration) : 0.0f;
                                         bufferedValue = audioPlayer.getBufferedPosition() / (float) duration;
-                                        if (duration == C.TIME_UNSET || progress < 0 || seekToProgressPending != 0) {
+                                        if (duration == C.TIME_UNSET || progress < 0 || seekToProgressPending != 0 || proResumePendingSeekMs > 0L) {
                                             return;
                                         }
                                     }
@@ -1770,6 +1774,9 @@ public class MediaController implements AudioManager.OnAudioFocusChangeListener,
                                             SharedPreferences.Editor editor = ApplicationLoader.applicationContext.getSharedPreferences("media_saved_pos", Activity.MODE_PRIVATE).edit();
                                             editor.putFloat(saveFor, value).commit();
                                         });
+                                    }
+                                    if (videoPlayer == null && audioPlayer != null && proResumeKeyForCurrentAudio != null && !proResumeAudioCompleted && duration > 0L && progress >= 0L) {
+                                        MediaPlaybackResumeStore.getInstance().recordProgress(proResumeKeyForCurrentAudio, progress, duration);
                                     }
                                     NotificationCenter.getInstance(currentPlayingMessageObject.currentAccount).postNotificationName(NotificationCenter.messagePlayingProgressDidChanged, currentPlayingMessageObject.getId(), value);
                                 } catch (Exception e) {
@@ -2591,6 +2598,9 @@ public class MediaController implements AudioManager.OnAudioFocusChangeListener,
         }
 
         if (audioPlayer != null) {
+            if (!proResumeAudioCompleted) {
+                saveProResumeAudioProgress(true);
+            }
             if (reporter != null) {
                 reporter.destroy();
                 reporter = null;
@@ -2632,6 +2642,9 @@ public class MediaController implements AudioManager.OnAudioFocusChangeListener,
                 }
             }
             audioPlayer = null;
+            proResumeKeyForCurrentAudio = null;
+            proResumePendingSeekMs = -1L;
+            proResumeAudioCompleted = false;
             Theme.unrefAudioVisualizeDrawable(playingMessageObject);
         } else if (videoPlayer != null) {
             currentAspectRatioFrameLayout = null;
@@ -2749,6 +2762,8 @@ public class MediaController implements AudioManager.OnAudioFocusChangeListener,
         }
         try {
             if (audioPlayer != null) {
+                proResumePendingSeekMs = -1L;
+                proResumeAudioCompleted = false;
                 long duration = audioPlayer.getDuration();
                 if (duration == C.TIME_UNSET) {
                     seekToProgressPending = progress;
@@ -3780,6 +3795,7 @@ public class MediaController implements AudioManager.OnAudioFocusChangeListener,
         boolean notify = !playMusicAgain;
         MessageObject oldMessageObject = playingMessageObject;
         if (playingMessageObject != null) {
+            saveProResumeAudioProgress(true);
             if (playingMessageObject.isMusic() && messageObject.isVoice() || messageObject.isRoundVideo() || messageObject.isVideo()) {
                 saved = saveMusicPlaylistStateIfNeeded();
             }
@@ -3791,6 +3807,9 @@ public class MediaController implements AudioManager.OnAudioFocusChangeListener,
         }
         cleanupPlayer(notify, false);
         shouldSavePositionForCurrentAudio = null;
+        proResumeKeyForCurrentAudio = null;
+        proResumePendingSeekMs = -1L;
+        proResumeAudioCompleted = false;
         lastSaveTime = 0;
         playMusicAgain = false;
         seekToProgressPending = 0;
@@ -4012,6 +4031,7 @@ public class MediaController implements AudioManager.OnAudioFocusChangeListener,
                             return;
                         }
                         if (playbackState == ExoPlayer.STATE_ENDED || (playbackState == ExoPlayer.STATE_IDLE || playbackState == ExoPlayer.STATE_BUFFERING) && playWhenReady && messageObject.audioProgress >= 0.999f) {
+                            clearProResumeAudioProgress(true);
                             messageObject.audioProgress = 1f;
                             NotificationCenter.getInstance(messageObject.currentAccount).postNotificationName(NotificationCenter.messagePlayingProgressDidChanged, messageObject.getId(), 0);
                             final boolean restored = restoreMusicPlaylistState();
@@ -4022,7 +4042,31 @@ public class MediaController implements AudioManager.OnAudioFocusChangeListener,
                                     cleanupPlayer(true, hasNoNextVoiceOrRoundVideoMessage(), messageObject.isVoice(), false);
                                 }
                             }
-                        } else if (audioPlayer != null && seekToProgressPending != 0 && (playbackState == ExoPlayer.STATE_READY || playbackState == ExoPlayer.STATE_IDLE)) {
+                        } else if (audioPlayer != null && proResumePendingSeekMs > 0L && playbackState == ExoPlayer.STATE_READY) {
+                            long duration = audioPlayer.getDuration();
+                            if (duration != C.TIME_UNSET && duration > 0L) {
+                                long targetMs = proResumePendingSeekMs;
+                                proResumePendingSeekMs = -1L;
+                                seekToProgressPending = 0;
+                                if (MediaPlaybackResumeStore.isEligibleDuration(duration)
+                                        && targetMs < duration
+                                        && !MediaPlaybackResumeStore.isCompleted(targetMs + MediaPlaybackResumeStore.RESUME_BACKOFF_MS, duration)) {
+                                    audioPlayer.seekTo(targetMs);
+                                    lastProgress = targetMs;
+                                    messageObject.audioProgress = Math.min(1f, Math.max(0f, targetMs / (float) duration));
+                                    messageObject.audioProgressSec = (int) (targetMs / 1000L);
+                                    if (!ignorePlayerUpdate) {
+                                        CastSync.seekTo(targetMs);
+                                    }
+                                    NotificationCenter.getInstance(messageObject.currentAccount).postNotificationName(NotificationCenter.messagePlayingProgressDidChanged, messageObject.getId(), messageObject.audioProgress);
+                                } else {
+                                    clearProResumeAudioProgress(false);
+                                    messageObject.audioProgress = 0f;
+                                    messageObject.audioProgressSec = 0;
+                                    NotificationCenter.getInstance(messageObject.currentAccount).postNotificationName(NotificationCenter.messagePlayingProgressDidChanged, messageObject.getId(), 0f);
+                                }
+                            }
+                        } else if (audioPlayer != null && seekToProgressPending != 0 && proResumePendingSeekMs <= 0L && (playbackState == ExoPlayer.STATE_READY || playbackState == ExoPlayer.STATE_IDLE)) {
                             int seekTo = (int) (audioPlayer.getDuration() * seekToProgressPending);
                             audioPlayer.seekTo(seekTo);
                             lastProgress = seekTo;
@@ -4080,9 +4124,28 @@ public class MediaController implements AudioManager.OnAudioFocusChangeListener,
                     audioPlayer.preparePlayer(uri, "other");
                     isStreamingCurrentAudio = true;
                 }
+                final boolean hadExplicitAudioProgress = messageObject.audioProgress > 0f || messageObject.forceSeekTo >= 0f;
+                final boolean proResumeAudioEligible = MediaPlaybackResumeStore.getInstance().isEnabled()
+                        && (messageObject.isVoice() || messageObject.isMusic());
+                final long proAudioMetaDurationMs = Math.max(0L, Math.round(messageObject.getDuration() * 1000.0));
+                final boolean proResumeOwnsAudio = proResumeAudioEligible && MediaPlaybackResumeStore.isEligibleDuration(proAudioMetaDurationMs);
+                if (proResumeAudioEligible) {
+                    proResumeKeyForCurrentAudio = MediaPlaybackResumeStore.buildKey(messageObject);
+                    if (!hadExplicitAudioProgress && proResumeKeyForCurrentAudio != null) {
+                        long savedResumeMs = MediaPlaybackResumeStore.getInstance().getResumePositionMs(proResumeKeyForCurrentAudio, proAudioMetaDurationMs);
+                        if (savedResumeMs > 0L) {
+                            proResumePendingSeekMs = savedResumeMs;
+                            if (proAudioMetaDurationMs > 0L) {
+                                float resumeProgress = Math.min(0.99f, Math.max(0f, savedResumeMs / (float) proAudioMetaDurationMs));
+                                messageObject.audioProgress = seekToProgressPending = resumeProgress;
+                                messageObject.audioProgressSec = (int) (savedResumeMs / 1000L);
+                            }
+                        }
+                    }
+                }
                 if (messageObject.isVoice()) {
                     String name = messageObject.getFileName();
-                    if (name != null && messageObject.getDuration() >= 5 * 60) {
+                    if (!proResumeOwnsAudio && proResumePendingSeekMs <= 0L && name != null && messageObject.getDuration() >= 5 * 60) {
                         SharedPreferences preferences = ApplicationLoader.applicationContext.getSharedPreferences("media_saved_pos", Activity.MODE_PRIVATE);
                         float pos = preferences.getFloat(name, -1);
                         if (pos > 0 && pos < 0.99f) {
@@ -4105,18 +4168,21 @@ public class MediaController implements AudioManager.OnAudioFocusChangeListener,
                     }
                     String name = messageObject.getFileName();
                     if (!TextUtils.isEmpty(name) && messageObject.getDuration() >= 10 * 60) {
-                        SharedPreferences preferences = ApplicationLoader.applicationContext.getSharedPreferences("media_saved_pos", Activity.MODE_PRIVATE);
-                        float pos = preferences.getFloat(name, -1);
-                        if (pos > 0 && pos < 0.999f) {
-                            messageObject.audioProgress = seekToProgressPending = pos;
+                        if (!proResumeOwnsAudio && proResumePendingSeekMs <= 0L) {
+                            SharedPreferences preferences = ApplicationLoader.applicationContext.getSharedPreferences("media_saved_pos", Activity.MODE_PRIVATE);
+                            float pos = preferences.getFloat(name, -1);
+                            if (pos > 0 && pos < 0.999f) {
+                                messageObject.audioProgress = seekToProgressPending = pos;
+                            }
+                            shouldSavePositionForCurrentAudio = name;
                         }
-                        shouldSavePositionForCurrentAudio = name;
                         if (Math.abs(currentMusicPlaybackSpeed - 1.0f) > 0.001f) {
                             audioPlayer.setPlaybackSpeed(Math.round(currentMusicPlaybackSpeed * 10f) / 10f);
                         }
                     }
                 }
                 if (messageObject.forceSeekTo >= 0) {
+                    proResumePendingSeekMs = -1L;
                     messageObject.audioProgress = seekToProgressPending = messageObject.forceSeekTo;
                     messageObject.forceSeekTo = -1;
                 }
@@ -4214,7 +4280,7 @@ public class MediaController implements AudioManager.OnAudioFocusChangeListener,
             videoPlayer.play();
         } else if (audioPlayer != null) {
             try {
-                if (playingMessageObject.audioProgress != 0) {
+                if (playingMessageObject.audioProgress != 0 && proResumePendingSeekMs <= 0L) {
                     long duration = audioPlayer.getDuration();
                     if (duration == C.TIME_UNSET) {
                         duration = (long) playingMessageObject.getDuration() * 1000;
@@ -4446,6 +4512,7 @@ public class MediaController implements AudioManager.OnAudioFocusChangeListener,
             return false;
         }
         stopProgressTimer();
+        saveProResumeAudioProgress(true);
         try {
             if (audioPlayer != null) {
                 if (smoothFade && !CastSync.isActive() && !playingMessageObject.isVoice() && (playingMessageObject.getDuration() * (1f - playingMessageObject.audioProgress) > 1) && LaunchActivity.isResumed) {
@@ -4492,6 +4559,40 @@ public class MediaController implements AudioManager.OnAudioFocusChangeListener,
         }
 
         return true;
+    }
+
+    private void saveProResumeAudioProgress(boolean immediate) {
+        if (proResumeKeyForCurrentAudio == null || proResumeAudioCompleted || proResumePendingSeekMs > 0L || seekToProgressPending != 0 || audioPlayer == null || videoPlayer != null) {
+            return;
+        }
+        long durationMs = audioPlayer.getDuration();
+        long positionMs = audioPlayer.getCurrentPosition();
+        if (durationMs == C.TIME_UNSET || durationMs <= 0L || positionMs < 0L) {
+            return;
+        }
+        if (immediate) {
+            MediaPlaybackResumeStore.getInstance().savePositionImmediate(proResumeKeyForCurrentAudio, positionMs, durationMs);
+        } else {
+            MediaPlaybackResumeStore.getInstance().recordProgress(proResumeKeyForCurrentAudio, positionMs, durationMs);
+        }
+    }
+
+    private void clearProResumeAudioProgress(boolean markCompleted) {
+        if (markCompleted) {
+            proResumeAudioCompleted = true;
+        }
+        proResumePendingSeekMs = -1L;
+        if (proResumeKeyForCurrentAudio != null) {
+            MediaPlaybackResumeStore.getInstance().clear(proResumeKeyForCurrentAudio);
+        }
+        if (shouldSavePositionForCurrentAudio != null) {
+            final String legacyKey = shouldSavePositionForCurrentAudio;
+            Utilities.globalQueue.postRunnable(() -> {
+                if (ApplicationLoader.applicationContext != null) {
+                    ApplicationLoader.applicationContext.getSharedPreferences("media_saved_pos", Activity.MODE_PRIVATE).edit().remove(legacyKey).apply();
+                }
+            });
+        }
     }
 
     private boolean resumeAudio(MessageObject messageObject) {

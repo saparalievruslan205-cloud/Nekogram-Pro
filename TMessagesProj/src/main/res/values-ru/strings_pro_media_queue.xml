@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="ProResumePlaybackTitle">Запоминать позицию длинных видео и аудио</string>
+    <string name="ProResumePlaybackDesc">Автоматически продолжать видео и аудио длиннее 3 минут</string>
+    <string name="ProResumeContinuedFrom">Продолжено с %1$s</string>
+    <string name="ProResumeStartOver">Сначала</string>
+
+    <string name="ProDownloadQueueHeaderPaused">На паузе (%1$d)</string>
+    <string name="ProDownloadQueueHeaderAll">%1$d акт. · %2$d в очер. · %3$d пауза</string>
+    <string name="ProDownloadQueueHeaderActiveQueued">Загрузки: %1$d акт. · %2$d в очереди</string>
+    <string name="ProDownloadQueueHeaderActivePaused">Загрузки: %1$d акт. · %2$d на паузе</string>
+    <string name="ProDownloadQueueHeaderActive">Загрузки: %1$d активно</string>
+    <string name="ProDownloadQueueHeaderQueuedPaused">%1$d в очереди · %2$d на паузе</string>
+    <string name="ProDownloadQueueHeaderQueued">В очереди (%1$d)</string>
+
+    <string name="ProDownloadQueueSpeed">%1$s/с</string>
+    <string name="ProDownloadQueueStatusDownloading">Качается</string>
+    <string name="ProDownloadQueueStatusDownloadingProgress">Качается · %1$d%%</string>
+    <string name="ProDownloadQueueStatusDownloadingSpeed">Качается · %1$d%% · %2$s</string>
+    <string name="ProDownloadQueueStatusQueued">В очереди</string>
+    <string name="ProDownloadQueueStatusQueuedPosition">В очереди · #%1$d</string>
+    <string name="ProDownloadQueueStatusPaused">На паузе</string>
+    <string name="ProDownloadQueueStatusPausedProgress">На паузе · %1$d%%</string>
+
+    <string name="ProDownloadQueueDownloadFirst">Скачать первым</string>
+    <string name="ProDownloadQueuePause">Пауза</string>
+    <string name="ProDownloadQueueResume">Возобновить</string>
+    <string name="ProDownloadQueueCancelRemove">Отменить и убрать из очереди</string>
+    <string name="ProDownloadQueueGoToMessage">Перейти к сообщению</string>
+    <string name="ProDownloadQueueItemActions">Действия с загрузкой</string>
+</resources>

@@ -10,8 +10,9 @@ import android.view.View;
 import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.DownloadController;
 import org.telegram.messenger.FileLoader;
+import org.telegram.messenger.ImageLoader;
 import org.telegram.messenger.ImageReceiver;
-import org.telegram.messenger.MessagesStorage;
+import org.telegram.messenger.MessageObject;
 import org.telegram.messenger.NotificationCenter;
 import org.telegram.messenger.R;
 import org.telegram.ui.ActionBar.Theme;
@@ -36,6 +37,8 @@ public class DownloadProgressIcon extends View implements NotificationCenter.Not
     RLottieDrawable downloadCompleteDrawable;
     boolean showCompletedIcon;
     boolean hasUnviewedDownloads;
+    boolean allDownloadsPaused;
+    float pausedProgress;
     int currentColor;
     private boolean wasDrawn;
 
@@ -121,20 +124,33 @@ public class DownloadProgressIcon extends View implements NotificationCenter.Not
 
         canvas.save();
         canvas.clipRect(0, 0, getMeasuredWidth(), cy - r);
-        if (progress != 1f) {
-            showCompletedIcon = false;
-        }
-        if (showCompletedIcon) {
-            downloadCompleteImageReceiver.draw(canvas);
+        if (allDownloadsPaused) {
+            float barWidth = AndroidUtilities.dp(2.4f);
+            float barHeight = AndroidUtilities.dp(9.5f);
+            float barGap = AndroidUtilities.dp(2.8f);
+            float barRadius = AndroidUtilities.dp(1.2f);
+            float centerX = getMeasuredWidth() / 2f;
+            float centerY = (cy - r) - AndroidUtilities.dp(8.5f);
+            AndroidUtilities.rectTmp.set(centerX - barGap / 2f - barWidth, centerY - barHeight / 2f, centerX - barGap / 2f, centerY + barHeight / 2f);
+            canvas.drawRoundRect(AndroidUtilities.rectTmp, barRadius, barRadius, paint);
+            AndroidUtilities.rectTmp.set(centerX + barGap / 2f, centerY - barHeight / 2f, centerX + barGap / 2f + barWidth, centerY + barHeight / 2f);
+            canvas.drawRoundRect(AndroidUtilities.rectTmp, barRadius, barRadius, paint);
         } else {
-            downloadImageReceiver.draw(canvas);
-        }
+            if (progress != 1f) {
+                showCompletedIcon = false;
+            }
+            if (showCompletedIcon) {
+                downloadCompleteImageReceiver.draw(canvas);
+            } else {
+                downloadImageReceiver.draw(canvas);
+            }
 
-        if (progress == 1f && !showCompletedIcon) {
-            if (downloadDrawable.getCurrentFrame() == 0) {
-                downloadCompleteDrawable.setCurrentFrame(0, false);
-                downloadCompleteDrawable.start();
-                showCompletedIcon = true;
+            if (progress == 1f && !showCompletedIcon) {
+                if (downloadDrawable.getCurrentFrame() == 0) {
+                    downloadCompleteDrawable.setCurrentFrame(0, false);
+                    downloadCompleteDrawable.start();
+                    showCompletedIcon = true;
+                }
             }
         }
         canvas.restore();
@@ -157,6 +173,9 @@ public class DownloadProgressIcon extends View implements NotificationCenter.Not
         super.onDetachedFromWindow();
         detachCurrentListeners();
         NotificationCenter.getInstance(currentAccount).removeObserver(this, NotificationCenter.onDownloadingFilesChanged);
+        if (downloadDrawable != null) {
+            downloadDrawable.stop();
+        }
         downloadImageReceiver.onDetachedFromWindow();
         downloadCompleteImageReceiver.onDetachedFromWindow();
     }
@@ -181,6 +200,22 @@ public class DownloadProgressIcon extends View implements NotificationCenter.Not
                 currentListeners.add(progressObserver);
             }
         }
+        allDownloadsPaused = currentListeners.isEmpty() && downloadController.isAllDownloadsPaused();
+        if (allDownloadsPaused) {
+            pausedProgress = computePausedProgress(downloadController);
+            progress = pausedProgress;
+            currentProgress = pausedProgress;
+            progressDt = 0f;
+            showCompletedIcon = false;
+            if (downloadDrawable != null) {
+                downloadDrawable.stop();
+                downloadDrawable.setCurrentFrame(0, false);
+            }
+            return;
+        }
+        if (!currentListeners.isEmpty() && downloadDrawable != null && !downloadDrawable.isRunning()) {
+            downloadDrawable.start();
+        }
         if (currentListeners.size() == 0 && !wasDrawn) {
             if (DownloadController.getInstance(currentAccount).hasUnviewedDownloads()) {
                 progress = 1f;
@@ -194,8 +229,39 @@ public class DownloadProgressIcon extends View implements NotificationCenter.Not
         }
     }
 
+    private float computePausedProgress(DownloadController downloadController) {
+        long total = 0L;
+        long downloaded = 0L;
+        ImageLoader imageLoader = ImageLoader.getInstance();
+        for (int i = 0; i < downloadController.downloadingFiles.size(); i++) {
+            MessageObject msg = downloadController.downloadingFiles.get(i);
+            if (msg == null) {
+                continue;
+            }
+            String fileName = msg.getFileName();
+            long[] sizes = fileName != null ? imageLoader.getFileProgressSizes(fileName) : null;
+            if (sizes != null && sizes.length >= 2 && sizes[1] > 0L) {
+                downloaded += Math.max(0L, Math.min(sizes[0], sizes[1]));
+                total += sizes[1];
+            } else if (msg.getDocument() != null && msg.getDocument().size > 0L) {
+                total += msg.getDocument().size;
+            }
+        }
+        if (total <= 0L) {
+            return 0f;
+        }
+        return Math.max(0f, Math.min(1f, downloaded / (float) total));
+    }
+
     public void updateProgress() {
-        MessagesStorage messagesStorage = MessagesStorage.getInstance(currentAccount);
+        if (allDownloadsPaused) {
+            progress = pausedProgress;
+            currentProgress = pausedProgress;
+            progressDt = 0f;
+            showCompletedIcon = false;
+            invalidate();
+            return;
+        }
         long total = 0;
         long downloaded = 0;
         for (int i = 0; i < currentListeners.size(); i++) {
@@ -203,7 +269,7 @@ public class DownloadProgressIcon extends View implements NotificationCenter.Not
             downloaded += currentListeners.get(i).downloaded;
         }
         if (total == 0) {
-            progress = 1f;
+            progress = currentListeners.isEmpty() ? 1f : 0f;
         } else {
             progress = downloaded / (float) total;
         }

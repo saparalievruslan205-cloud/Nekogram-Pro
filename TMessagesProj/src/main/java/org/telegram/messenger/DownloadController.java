@@ -15,6 +15,7 @@ import android.content.IntentFilter;
 import android.content.SharedPreferences;
 import android.net.ConnectivityManager;
 import android.os.Build;
+import android.os.Looper;
 import android.util.Pair;
 import android.util.SparseArray;
 
@@ -34,8 +35,11 @@ import java.lang.ref.WeakReference;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.LinkedHashSet;
+import java.util.List;
 import java.util.Locale;
 import java.util.Set;
+
+import tw.nekomimi.nekogram.downloads.DownloadQueuePolicy;
 
 public class DownloadController extends BaseController implements NotificationCenter.NotificationCenterDelegate {
 
@@ -86,6 +90,7 @@ public class DownloadController extends BaseController implements NotificationCe
     public final ArrayList<MessageObject> downloadingFiles = new ArrayList<>();
     public final ArrayList<MessageObject> recentDownloadingFiles = new ArrayList<>();
     public final SparseArray<MessageObject> unviewedDownloads = new SparseArray<>();
+    private final DownloadQueuePolicy.QueueState queueState = new DownloadQueuePolicy.QueueState();
 
     public static class Preset {
         public int[] mask = new int[4];
@@ -462,6 +467,7 @@ public class DownloadController extends BaseController implements NotificationCe
         loadingFileObservers.clear();
         loadingFileMessagesObservers.clear();
         observersByTag.clear();
+        queueState.clear();
     }
 
     public int getMaxVideoBitrate() {
@@ -1251,6 +1257,8 @@ public class DownloadController extends BaseController implements NotificationCe
             return;
         }
         final String fileName = FileLoader.getAttachFileName(document);
+        final String queueKey = getQueueKey(document);
+        queueState.clearItem(queueKey);
         synchronized (cancelledDownloadFiles) {
             if (cancelledDownloadFiles.size() >= 128) {
                 cancelledDownloadFiles.remove(cancelledDownloadFiles.iterator().next());
@@ -1275,6 +1283,7 @@ public class DownloadController extends BaseController implements NotificationCe
                 }
             }
             if (changed) {
+                queueState.removeItem(queueKey, collectQueueKeys());
                 getNotificationCenter().postNotificationName(NotificationCenter.onDownloadingFilesChanged);
             }
         });
@@ -1530,6 +1539,7 @@ public class DownloadController extends BaseController implements NotificationCe
                     return;
                 }
             }
+            queueState.resumeItem(getQueueKey(parentDocument));
             boolean contains = false;
 
             for (int i = 0; i < recentDownloadingFiles.size(); i++) {
@@ -1604,6 +1614,7 @@ public class DownloadController extends BaseController implements NotificationCe
             }
 
             if (removed) {
+                queueState.removeItem(getQueueKey(document), collectQueueKeys());
                 boolean contains = false;
                 for (int i = 0; i < recentDownloadingFiles.size(); i++) {
                     if (recentDownloadingFiles.get(i).getDocument() != null && recentDownloadingFiles.get(i).getDocument().id == document.id) {
@@ -1635,6 +1646,17 @@ public class DownloadController extends BaseController implements NotificationCe
         if (parentObject == null) {
             return;
         }
+        final TLRPC.Document failedDocument = parentObject.getDocument();
+        final String queueKey = getQueueKey(failedDocument);
+        final String fileName = failedDocument != null ? FileLoader.getAttachFileName(failedDocument) : null;
+        final boolean userCancelled;
+        synchronized (cancelledDownloadFiles) {
+            userCancelled = fileName != null && cancelledDownloadFiles.contains(fileName);
+        }
+        if (!userCancelled && queueState.consumeIgnoredCancelFailure(queueKey, reason)) {
+            AndroidUtilities.runOnUIThread(() -> getNotificationCenter().postNotificationName(NotificationCenter.onDownloadingFilesChanged));
+            return;
+        }
 
         AndroidUtilities.runOnUIThread(() -> {
             boolean removed = false;
@@ -1648,6 +1670,7 @@ public class DownloadController extends BaseController implements NotificationCe
                 }
             }
             if (removed) {
+                queueState.removeItem(queueKey, collectQueueKeys());
                 getNotificationCenter().postNotificationName(NotificationCenter.onDownloadingFilesChanged);
                 if (reason == 0) {
                     NotificationCenter.getGlobalInstance().postNotificationName(NotificationCenter.showBulletin, Bulletin.TYPE_ERROR, LocaleController.formatString("MessageNotFound", R.string.MessageNotFound));
@@ -1657,11 +1680,14 @@ public class DownloadController extends BaseController implements NotificationCe
             }
         });
 
+        if (failedDocument == null) {
+            return;
+        }
         getMessagesStorage().getStorageQueue().postRunnable(() -> {
             try {
                 SQLitePreparedStatement state = getMessagesStorage().getDatabase().executeFast("DELETE FROM downloading_documents WHERE hash = ? AND id = ?");
-                state.bindInteger(1, parentObject.getDocument().dc_id);
-                state.bindLong(2, parentObject.getDocument().id);
+                state.bindInteger(1, failedDocument.dc_id);
+                state.bindLong(2, failedDocument.id);
                 state.step();
                 state.dispose();
             } catch (Exception e) {
@@ -1738,6 +1764,7 @@ public class DownloadController extends BaseController implements NotificationCe
             AndroidUtilities.runOnUIThread(() -> {
                 downloadingFiles.clear();
                 downloadingFiles.addAll(downloadingMessages);
+                queueState.retainKeys(collectQueueKeys());
 
                 recentDownloadingFiles.clear();
                 recentDownloadingFiles.addAll(recentlyDownloadedMessages);
@@ -1746,21 +1773,351 @@ public class DownloadController extends BaseController implements NotificationCe
     }
 
     public void swapLoadingPriority(MessageObject o1, MessageObject o2) {
-        int index1 = downloadingFiles.indexOf(o1);
-        int index2 = downloadingFiles.indexOf(o2);
-        if (index1 >= 0 && index2 >= 0) {
-            downloadingFiles.set(index1, o2);
-            downloadingFiles.set(index2, o1);
+        int index1 = findDownloadingFileIndex(o1);
+        int index2 = findDownloadingFileIndex(o2);
+        if (DownloadQueuePolicy.swapItems(downloadingFiles, index1, index2)) {
+            updateFilesLoadingPriority();
         }
-        updateFilesLoadingPriority();
     }
 
     public void updateFilesLoadingPriority() {
-        for (int i = downloadingFiles.size() - 1; i >= 0 ; i--) {
-            if (getFileLoader().isLoadingFile(downloadingFiles.get(i).getFileName())) {
-                getFileLoader().loadFile(downloadingFiles.get(i).getDocument(), downloadingFiles.get(i), FileLoader.PRIORITY_NORMAL_UP, 0);
+        FileLoader fileLoader = getFileLoader();
+        for (int i = downloadingFiles.size() - 1; i >= 0; i--) {
+            MessageObject messageObject = downloadingFiles.get(i);
+            if (messageObject == null) {
+                continue;
+            }
+            TLRPC.Document document = messageObject.getDocument();
+            if (document == null) {
+                continue;
+            }
+            String key = getQueueKey(document);
+            if (queueState.isPaused(key) || !fileLoader.isLoadingFile(messageObject.getFileName())) {
+                continue;
+            }
+            if (document.id != 0 && FileStreamLoadOperation.getStream(currentAccount, document.id) != null) {
+                continue;
+            }
+            fileLoader.loadFile(document, messageObject, FileLoader.PRIORITY_NORMAL_UP, 0);
+        }
+    }
+
+    public void pauseAllDownloads() {
+        if (!isOnUIThread()) {
+            AndroidUtilities.runOnUIThread(this::pauseAllDownloads);
+            return;
+        }
+        List<String> keys = collectQueueKeys();
+        queueState.pauseAll(keys);
+        FileLoader fileLoader = getFileLoader();
+        for (int i = 0; i < downloadingFiles.size(); i++) {
+            MessageObject messageObject = downloadingFiles.get(i);
+            if (messageObject == null) {
+                continue;
+            }
+            TLRPC.Document document = messageObject.getDocument();
+            if (document == null) {
+                continue;
+            }
+            String fileName = messageObject.getFileName();
+            if (fileLoader.isLoadingFile(fileName)) {
+                queueState.notePauseCancelDispatched(getQueueKey(document));
+                fileLoader.cancelLoadFile(document, false);
             }
         }
+        getNotificationCenter().postNotificationName(NotificationCenter.onDownloadingFilesChanged);
+    }
+
+    public void resumeAllDownloads() {
+        if (!isOnUIThread()) {
+            AndroidUtilities.runOnUIThread(this::resumeAllDownloads);
+            return;
+        }
+        queueState.resumeAll(collectQueueKeys());
+        FileLoader fileLoader = getFileLoader();
+        for (int i = downloadingFiles.size() - 1; i >= 0; i--) {
+            MessageObject messageObject = downloadingFiles.get(i);
+            if (messageObject == null || messageObject.mediaExists) {
+                continue;
+            }
+            TLRPC.Document document = messageObject.getDocument();
+            if (document == null) {
+                continue;
+            }
+            messageObject.putInDownloadsStore = true;
+            allowManualDownload(document);
+            if (!fileLoader.isLoadingFile(messageObject.getFileName())) {
+                fileLoader.loadFile(document, messageObject, FileLoader.PRIORITY_NORMAL_UP, 0);
+            }
+        }
+        updateFilesLoadingPriority();
+        getNotificationCenter().postNotificationName(NotificationCenter.onDownloadingFilesChanged);
+    }
+
+    public void pauseDownload(MessageObject messageObject) {
+        if (messageObject == null) {
+            return;
+        }
+        if (!isOnUIThread()) {
+            AndroidUtilities.runOnUIThread(() -> pauseDownload(messageObject));
+            return;
+        }
+        int index = findDownloadingFileIndex(messageObject);
+        MessageObject target = index >= 0 ? downloadingFiles.get(index) : messageObject;
+        TLRPC.Document document = target.getDocument();
+        if (document == null) {
+            return;
+        }
+        String key = getQueueKey(document);
+        queueState.pauseItem(key, collectQueueKeys());
+        FileLoader fileLoader = getFileLoader();
+        if (fileLoader.isLoadingFile(target.getFileName())) {
+            queueState.notePauseCancelDispatched(key);
+            fileLoader.cancelLoadFile(document, false);
+        }
+        getNotificationCenter().postNotificationName(NotificationCenter.onDownloadingFilesChanged);
+    }
+
+    public void resumeDownload(MessageObject messageObject) {
+        if (messageObject == null) {
+            return;
+        }
+        if (!isOnUIThread()) {
+            AndroidUtilities.runOnUIThread(() -> resumeDownload(messageObject));
+            return;
+        }
+        int index = findDownloadingFileIndex(messageObject);
+        MessageObject target = index >= 0 ? downloadingFiles.get(index) : messageObject;
+        TLRPC.Document document = target.getDocument();
+        if (document == null) {
+            return;
+        }
+        String key = getQueueKey(document);
+        queueState.resumeItem(key);
+        target.putInDownloadsStore = true;
+        allowManualDownload(document);
+        FileLoader fileLoader = getFileLoader();
+        if (!fileLoader.isLoadingFile(target.getFileName())) {
+            fileLoader.loadFile(document, target, FileLoader.PRIORITY_NORMAL_UP, 0);
+        }
+        updateFilesLoadingPriority();
+        getNotificationCenter().postNotificationName(NotificationCenter.onDownloadingFilesChanged);
+    }
+
+    public void prioritizeDownload(MessageObject messageObject) {
+        if (messageObject == null) {
+            return;
+        }
+        if (!isOnUIThread()) {
+            AndroidUtilities.runOnUIThread(() -> prioritizeDownload(messageObject));
+            return;
+        }
+        int index = findDownloadingFileIndex(messageObject);
+        MessageObject target = index >= 0 ? downloadingFiles.get(index) : messageObject;
+        TLRPC.Document document = target.getDocument();
+        String key = getQueueKey(document);
+        if (index >= 0) {
+            queueState.prioritizeItem(downloadingFiles, index, key);
+        } else {
+            queueState.resumeItem(key);
+        }
+        if (document != null) {
+            target.putInDownloadsStore = true;
+            allowManualDownload(document);
+            FileLoader fileLoader = getFileLoader();
+            if (!fileLoader.isLoadingFile(target.getFileName())) {
+                fileLoader.loadFile(document, target, FileLoader.PRIORITY_NORMAL_UP, 0);
+            }
+            updateFilesLoadingPriority();
+            final int dcId = document.dc_id;
+            final long docId = document.id;
+            final long now = System.currentTimeMillis();
+            getMessagesStorage().getStorageQueue().postRunnable(() -> {
+                try {
+                    SQLitePreparedStatement state = getMessagesStorage().getDatabase().executeFast("UPDATE downloading_documents SET date = ? WHERE hash = ? AND id = ? AND state = 0");
+                    state.bindLong(1, now);
+                    state.bindInteger(2, dcId);
+                    state.bindLong(3, docId);
+                    state.step();
+                    state.dispose();
+                } catch (Exception e) {
+                    FileLog.e(e);
+                }
+            });
+        }
+        getNotificationCenter().postNotificationName(NotificationCenter.onDownloadingFilesChanged);
+    }
+
+    public void cancelAndRemoveDownload(MessageObject messageObject) {
+        if (messageObject == null) {
+            return;
+        }
+        if (!isOnUIThread()) {
+            AndroidUtilities.runOnUIThread(() -> cancelAndRemoveDownload(messageObject));
+            return;
+        }
+        int index = findDownloadingFileIndex(messageObject);
+        MessageObject target = index >= 0 ? downloadingFiles.get(index) : messageObject;
+        TLRPC.Document document = target.getDocument();
+        String key = getQueueKey(document);
+        target.putInDownloadsStore = false;
+        if (index >= 0) {
+            downloadingFiles.remove(index);
+        }
+        if (document != null) {
+            for (int i = downloadingFiles.size() - 1; i >= 0; i--) {
+                TLRPC.Document current = downloadingFiles.get(i) != null ? downloadingFiles.get(i).getDocument() : null;
+                if (current != null && current.id == document.id && current.dc_id == document.dc_id) {
+                    downloadingFiles.remove(i);
+                }
+            }
+        }
+        queueState.removeItem(key, collectQueueKeys());
+        if (document != null) {
+            getFileLoader().cancelLoadFileByUser(document);
+        }
+        getNotificationCenter().postNotificationName(NotificationCenter.onDownloadingFilesChanged);
+    }
+
+    public int getDownloadQueueIndex(MessageObject messageObject) {
+        return findDownloadingFileIndex(messageObject);
+    }
+
+    public boolean isAllDownloadsPaused() {
+        return getDownloadQueueSummary().allPaused;
+    }
+
+    public boolean hasPausedDownloads() {
+        return getPausedDownloadCount() > 0;
+    }
+
+    public boolean isDownloadPaused(MessageObject messageObject) {
+        return getDownloadItemState(messageObject) == DownloadQueuePolicy.ItemState.PAUSED;
+    }
+
+    public int getActiveDownloadCount() {
+        return getDownloadQueueSummary().activeCount;
+    }
+
+    public int getPausedDownloadCount() {
+        return getDownloadQueueSummary().pausedCount;
+    }
+
+    public int getQueuedDownloadCount() {
+        return getDownloadQueueSummary().queuedCount;
+    }
+
+    public DownloadQueuePolicy.QueueSummary getDownloadQueueSummary() {
+        return getDownloadQueueSummary(downloadingFiles);
+    }
+
+    public DownloadQueuePolicy.QueueSummary getDownloadQueueSummary(List<MessageObject> items) {
+        if (items == null || items.isEmpty()) {
+            return new DownloadQueuePolicy.QueueSummary(0, 0, 0);
+        }
+        List<DownloadQueuePolicy.ItemState> states = classifyDownloadItems(items);
+        return DownloadQueuePolicy.summarizeStates(states);
+    }
+
+    public List<DownloadQueuePolicy.ItemState> classifyDownloadItems(List<MessageObject> items) {
+        if (items == null || items.isEmpty()) {
+            return java.util.Collections.emptyList();
+        }
+        FileLoader fileLoader = getFileLoader();
+        int size = items.size();
+        ArrayList<Boolean> pausedFlags = new ArrayList<>(size);
+        ArrayList<Integer> loaderStates = new ArrayList<>(size);
+        for (int i = 0; i < size; i++) {
+            MessageObject item = items.get(i);
+            if (item == null) {
+                pausedFlags.add(Boolean.TRUE);
+                loaderStates.add(DownloadQueuePolicy.LOADER_STATE_IDLE);
+                continue;
+            }
+            TLRPC.Document document = item.getDocument();
+            String key = getQueueKey(document);
+            pausedFlags.add(queueState.isPaused(key));
+            loaderStates.add(fileLoader.getLoadingFileQueueState(item.getFileName()));
+        }
+        return DownloadQueuePolicy.classifyQueue(pausedFlags, loaderStates, getMaxActiveDownloadHint());
+    }
+
+    public DownloadQueuePolicy.ItemState getDownloadItemState(MessageObject messageObject) {
+        if (messageObject == null) {
+            return DownloadQueuePolicy.ItemState.PAUSED;
+        }
+        int index = findDownloadingFileIndex(messageObject);
+        if (index >= 0) {
+            List<DownloadQueuePolicy.ItemState> states = classifyDownloadItems(downloadingFiles);
+            if (index < states.size()) {
+                return states.get(index);
+            }
+        }
+        TLRPC.Document document = messageObject.getDocument();
+        boolean paused = queueState.isPaused(getQueueKey(document));
+        int loaderState = getFileLoader().getLoadingFileQueueState(messageObject.getFileName());
+        return DownloadQueuePolicy.classifyItem(paused, loaderState, 0, getMaxActiveDownloadHint());
+    }
+
+    private int getMaxActiveDownloadHint() {
+        MessagesController mc = getMessagesController();
+        if (mc == null) {
+            return 2;
+        }
+        return Math.max(1, mc.largeQueueMaxActiveOperations);
+    }
+
+    private boolean isOnUIThread() {
+        return ApplicationLoader.applicationHandler == null
+                || Looper.myLooper() == ApplicationLoader.applicationHandler.getLooper();
+    }
+
+    private List<String> collectQueueKeys() {
+        ArrayList<String> keys = new ArrayList<>(downloadingFiles.size());
+        for (int i = 0; i < downloadingFiles.size(); i++) {
+            MessageObject item = downloadingFiles.get(i);
+            if (item == null) {
+                continue;
+            }
+            String key = getQueueKey(item.getDocument());
+            if (key != null) {
+                keys.add(key);
+            }
+        }
+        return keys;
+    }
+
+    private int findDownloadingFileIndex(MessageObject messageObject) {
+        if (messageObject == null) {
+            return -1;
+        }
+        int direct = downloadingFiles.indexOf(messageObject);
+        if (direct >= 0) {
+            return direct;
+        }
+        TLRPC.Document targetDoc = messageObject.getDocument();
+        for (int i = 0; i < downloadingFiles.size(); i++) {
+            MessageObject current = downloadingFiles.get(i);
+            if (current == null) {
+                continue;
+            }
+            TLRPC.Document currentDoc = current.getDocument();
+            if (targetDoc != null && currentDoc != null && targetDoc.id != 0
+                    && currentDoc.id == targetDoc.id && currentDoc.dc_id == targetDoc.dc_id) {
+                return i;
+            }
+            if (current.getId() == messageObject.getId() && current.getDialogId() == messageObject.getDialogId()) {
+                return i;
+            }
+        }
+        return -1;
+    }
+
+    private static String getQueueKey(TLRPC.Document document) {
+        if (document == null) {
+            return null;
+        }
+        return DownloadQueuePolicy.documentKey(document.dc_id, document.id, FileLoader.getAttachFileName(document));
     }
 
     public void clearRecentDownloadedFiles() {
@@ -1796,9 +2153,11 @@ public class DownloadController extends BaseController implements NotificationCe
                 }
             }
             messageObjects.get(i).putInDownloadsStore = false;
+            queueState.clearItem(getQueueKey(messageObjects.get(i).getDocument()));
             FileLoader.getInstance(currentAccount).loadFile(messageObjects.get(i).getDocument(), messageObjects.get(i), FileLoader.PRIORITY_LOW, 0);
             FileLoader.getInstance(currentAccount).cancelLoadFile(messageObjects.get(i).getDocument(), true);
         }
+        queueState.retainKeys(collectQueueKeys());
         getNotificationCenter().postNotificationName(NotificationCenter.onDownloadingFilesChanged);
         getMessagesStorage().getStorageQueue().postRunnable(() -> {
             try {

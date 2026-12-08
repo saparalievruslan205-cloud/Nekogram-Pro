@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="ProResumePlaybackTitle">Remember position for long video and audio</string>
+    <string name="ProResumePlaybackDesc">Automatically resume videos and audio longer than 3 minutes</string>
+    <string name="ProResumeContinuedFrom">Resumed from %1$s</string>
+    <string name="ProResumeStartOver">Start over</string>
+
+    <string name="ProDownloadQueueHeaderPaused">Paused (%1$d)</string>
+    <string name="ProDownloadQueueHeaderAll">%1$d active · %2$d queued · %3$d paused</string>
+    <string name="ProDownloadQueueHeaderActiveQueued">Downloads: %1$d active · %2$d queued</string>
+    <string name="ProDownloadQueueHeaderActivePaused">Downloads: %1$d active · %2$d paused</string>
+    <string name="ProDownloadQueueHeaderActive">Downloads: %1$d active</string>
+    <string name="ProDownloadQueueHeaderQueuedPaused">%1$d queued · %2$d paused</string>
+    <string name="ProDownloadQueueHeaderQueued">Queued (%1$d)</string>
+
+    <string name="ProDownloadQueueSpeed">%1$s/s</string>
+    <string name="ProDownloadQueueStatusDownloading">Downloading</string>
+    <string name="ProDownloadQueueStatusDownloadingProgress">Downloading · %1$d%%</string>
+    <string name="ProDownloadQueueStatusDownloadingSpeed">Downloading · %1$d%% · %2$s</string>
+    <string name="ProDownloadQueueStatusQueued">Queued</string>
+    <string name="ProDownloadQueueStatusQueuedPosition">Queued · #%1$d</string>
+    <string name="ProDownloadQueueStatusPaused">Paused</string>
+    <string name="ProDownloadQueueStatusPausedProgress">Paused · %1$d%%</string>
+
+    <string name="ProDownloadQueueDownloadFirst">Download first</string>
+    <string name="ProDownloadQueuePause">Pause</string>
+    <string name="ProDownloadQueueResume">Resume</string>
+    <string name="ProDownloadQueueCancelRemove">Cancel and remove</string>
+    <string name="ProDownloadQueueGoToMessage">Go to message</string>
+    <string name="ProDownloadQueueItemActions">Download actions</string>
+</resources>

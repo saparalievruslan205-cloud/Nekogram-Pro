@@ -4,26 +4,36 @@ import android.annotation.SuppressLint;
 import android.app.Activity;
 import android.content.Context;
 import android.graphics.Canvas;
+import android.graphics.PorterDuff;
+import android.graphics.PorterDuffColorFilter;
+import android.graphics.drawable.GradientDrawable;
+import android.os.SystemClock;
 import android.text.SpannableString;
 import android.text.Spanned;
 import android.text.TextUtils;
+import android.util.TypedValue;
+import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.accessibility.AccessibilityNodeInfo;
 import android.widget.FrameLayout;
+import android.widget.ImageView;
+import android.widget.LinearLayout;
+import android.widget.TextView;
 
 import androidx.annotation.NonNull;
+import androidx.core.graphics.ColorUtils;
 import androidx.recyclerview.widget.DefaultItemAnimator;
 import androidx.recyclerview.widget.DiffUtil;
 import androidx.recyclerview.widget.ItemTouchHelper;
 import androidx.recyclerview.widget.LinearLayoutManager;
 import androidx.recyclerview.widget.RecyclerView;
 
-import org.telegram.messenger.AccountInstance;
 import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.DownloadController;
 import org.telegram.messenger.FileLoader;
 import org.telegram.messenger.FileLog;
+import org.telegram.messenger.ImageLoader;
 import org.telegram.messenger.LocaleController;
 import org.telegram.messenger.MediaController;
 import org.telegram.messenger.MessageObject;
@@ -45,6 +55,10 @@ import org.telegram.ui.PhotoViewer;
 import org.telegram.ui.PremiumPreviewFragment;
 
 import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+
+import tw.nekomimi.nekogram.downloads.DownloadQueuePolicy;
 
 @SuppressLint("ViewConstructor")
 public class SearchDownloadsContainer extends FrameLayout implements NotificationCenter.NotificationCenterDelegate {
@@ -72,6 +86,20 @@ public class SearchDownloadsContainer extends FrameLayout implements Notificatio
     Activity parentActivity;
     BaseFragment parentFragment;
     private boolean hasCurrentDownload;
+    private DownloadQueuePolicy.QueueSummary currentQueueSummary = new DownloadQueuePolicy.QueueSummary(0, 0, 0);
+    private List<DownloadQueuePolicy.ItemState> currentItemStates = new ArrayList<>();
+    private final HashMap<String, SpeedSample> speedSamples = new HashMap<>();
+    private ItemOptions currentItemOptions;
+
+    private static final long SPEED_SAMPLE_MIN_INTERVAL_MS = 500L;
+    private static final long PROGRESS_BIND_THROTTLE_MS = 350L;
+
+    private static final class SpeedSample {
+        long lastBytes;
+        long lastSampleTimeMs;
+        long speedBytesPerSec;
+        long lastUiUpdateTimeMs;
+    }
 
     FilteredSearchView.UiCallback uiCallback;
     private final FilteredSearchView.MessageHashId messageHashIdTmp = new FilteredSearchView.MessageHashId(0, 0);
@@ -166,20 +194,28 @@ public class SearchDownloadsContainer extends FrameLayout implements Notificatio
                     }
                     AndroidUtilities.openDocument(message, parentActivity, parentFragment);
                 } else if (!cell.isLoading()) {
-                    messageObject.putInDownloadsStore = true;
-                    DownloadController.getInstance(UserConfig.selectedAccount).allowManualDownload(document);
-                    AccountInstance.getInstance(UserConfig.selectedAccount).getFileLoader().loadFile(document, messageObject, FileLoader.PRIORITY_LOW, 0);
+                    DownloadController.getInstance(currentAccount).resumeDownload(messageObject);
                     cell.updateFileExistIcon(true);
-                    DownloadController.getInstance(currentAccount).updateFilesLoadingPriority();
                 } else {
-                    AccountInstance.getInstance(UserConfig.selectedAccount).getFileLoader().cancelLoadFile(document);
+                    DownloadController.getInstance(currentAccount).pauseDownload(messageObject);
                     cell.updateFileExistIcon(true);
                 }
                 update(true);
             }
-            if (view instanceof SharedAudioCell) {
-                SharedAudioCell cell = (SharedAudioCell) view;
-                cell.didPressedButton();
+            if (view instanceof AudioCell) {
+                AudioCell audioCell = (AudioCell) view;
+                boolean inQueue = position >= downloadingFilesStartRow && position < downloadingFilesEndRow;
+                if (inQueue && !messageObject.mediaExists && !messageObject.attachPathExists) {
+                    DownloadController controller = DownloadController.getInstance(currentAccount);
+                    if (controller.isDownloadPaused(messageObject)) {
+                        controller.resumeDownload(messageObject);
+                    } else {
+                        controller.pauseDownload(messageObject);
+                    }
+                    update(true);
+                } else {
+                    audioCell.sharedAudioCell.didPressedButton();
+                }
             }
         });
         recyclerListView.setOnItemLongClickListener((view, position) -> {
@@ -447,13 +483,31 @@ public class SearchDownloadsContainer extends FrameLayout implements Notificatio
                     if (holder == null || holder.shouldIgnore()) {
                         continue;
                     }
-                    if (child instanceof GraySectionCell) {
+                    if (child instanceof GraySectionCell || child instanceof QueueHeaderCell) {
                         adapter.onBindViewHolder(holder, p);
                     } else if (child instanceof Cell) {
                         Cell cell = (Cell) child;
                         cell.sharedDocumentCell.updateFileExistIcon(true);
-                        messageHashIdTmp.set(cell.sharedDocumentCell.getMessage().getId(), cell.sharedDocumentCell.getMessage().getDialogId());
-                        cell.sharedDocumentCell.setChecked(uiCallback.isSelected(messageHashIdTmp), true);
+                        MessageObject msg = cell.sharedDocumentCell.getMessage();
+                        if (msg != null) {
+                            messageHashIdTmp.set(msg.getId(), msg.getDialogId());
+                            cell.sharedDocumentCell.setChecked(uiCallback.isSelected(messageHashIdTmp), true);
+                            boolean inQueue = p >= downloadingFilesStartRow && p < downloadingFilesEndRow;
+                            boolean showReorder = uiCallback.actionModeShowing() && inQueue;
+                            cell.sharedDocumentCell.showReorderIcon(showReorder, true);
+                            bindQueueMetadata(cell, msg, inQueue ? p - downloadingFilesStartRow : -1, inQueue, showReorder);
+                        }
+                    } else if (child instanceof AudioCell) {
+                        AudioCell audioCell = (AudioCell) child;
+                        MessageObject msg = audioCell.sharedAudioCell.getMessage();
+                        if (msg != null) {
+                            messageHashIdTmp.set(msg.getId(), msg.getDialogId());
+                            audioCell.sharedAudioCell.setChecked(uiCallback.isSelected(messageHashIdTmp), true);
+                            boolean inQueue = p >= downloadingFilesStartRow && p < downloadingFilesEndRow;
+                            boolean showReorder = uiCallback.actionModeShowing() && inQueue;
+                            audioCell.sharedAudioCell.showReorderIcon(showReorder, true);
+                            bindQueueMetadata(audioCell, msg, inQueue ? p - downloadingFilesStartRow : -1, inQueue, showReorder);
+                        }
                     }
                 }
             }
@@ -493,12 +547,11 @@ public class SearchDownloadsContainer extends FrameLayout implements Notificatio
             rowCount += currentLoadingFiles.size();
             downloadingFilesEndRow = rowCount;
 
-            for (int i = 0; i < currentLoadingFiles.size(); i++) {
-                if (FileLoader.getInstance(currentAccount).isLoadingFile(currentLoadingFiles.get(i).getFileName())) {
-                    hasCurrentDownload = true;
-                    break;
-                }
-            }
+            refreshQueueStateSnapshot();
+        } else {
+            currentItemStates = new ArrayList<>();
+            currentQueueSummary = new DownloadQueuePolicy.QueueSummary(0, 0, 0);
+            speedSamples.clear();
         }
         if (!recentLoadingFiles.isEmpty()) {
             recentFilesHeader = rowCount++;
@@ -506,6 +559,213 @@ public class SearchDownloadsContainer extends FrameLayout implements Notificatio
             rowCount += recentLoadingFiles.size();
             recentFilesEndRow = rowCount;
 
+        }
+    }
+
+    private void refreshQueueStateSnapshot() {
+        DownloadController controller = DownloadController.getInstance(currentAccount);
+        currentItemStates = controller.classifyDownloadItems(currentLoadingFiles);
+        currentQueueSummary = DownloadQueuePolicy.summarizeStates(currentItemStates);
+        hasCurrentDownload = currentQueueSummary.hasRunningDownloads();
+    }
+
+    private String formatQueueHeaderSummary(DownloadQueuePolicy.QueueSummary summary) {
+        if (summary == null || summary.isEmpty()) {
+            return LocaleController.getString(R.string.Downloading);
+        }
+        if (summary.allPaused) {
+            return LocaleController.formatString(R.string.ProDownloadQueueHeaderPaused, summary.pausedCount);
+        }
+        if (summary.activeCount > 0 && summary.queuedCount > 0 && summary.pausedCount > 0) {
+            return LocaleController.formatString(R.string.ProDownloadQueueHeaderAll, summary.activeCount, summary.queuedCount, summary.pausedCount);
+        }
+        if (summary.activeCount > 0 && summary.queuedCount > 0) {
+            return LocaleController.formatString(R.string.ProDownloadQueueHeaderActiveQueued, summary.activeCount, summary.queuedCount);
+        }
+        if (summary.activeCount > 0 && summary.pausedCount > 0) {
+            return LocaleController.formatString(R.string.ProDownloadQueueHeaderActivePaused, summary.activeCount, summary.pausedCount);
+        }
+        if (summary.activeCount > 0) {
+            return LocaleController.formatString(R.string.ProDownloadQueueHeaderActive, summary.activeCount);
+        }
+        if (summary.queuedCount > 0 && summary.pausedCount > 0) {
+            return LocaleController.formatString(R.string.ProDownloadQueueHeaderQueuedPaused, summary.queuedCount, summary.pausedCount);
+        }
+        return LocaleController.formatString(R.string.ProDownloadQueueHeaderQueued, summary.queuedCount);
+    }
+
+    private String formatQueueItemStatus(MessageObject messageObject, DownloadQueuePolicy.ItemState state, int queuePositionOneBased) {
+        String fileName = messageObject != null ? messageObject.getFileName() : null;
+        long[] progressSizes = fileName != null ? ImageLoader.getInstance().getFileProgressSizes(fileName) : null;
+        long downloaded = progressSizes != null && progressSizes.length >= 2 ? progressSizes[0] : 0L;
+        long total = progressSizes != null && progressSizes.length >= 2 ? progressSizes[1] : 0L;
+        if (total <= 0L && messageObject != null && messageObject.getDocument() != null) {
+            total = messageObject.getDocument().size;
+        }
+        int percent = DownloadQueuePolicy.computeProgressPercent(downloaded, total);
+
+        if (state == DownloadQueuePolicy.ItemState.ACTIVE) {
+            SpeedSample sample = fileName != null ? speedSamples.get(fileName) : null;
+            long speed = sample != null ? sample.speedBytesPerSec : 0L;
+            if (speed > 0L && total > 0L) {
+                String speedText = LocaleController.formatString(R.string.ProDownloadQueueSpeed, AndroidUtilities.formatFileSize(speed));
+                return LocaleController.formatString(R.string.ProDownloadQueueStatusDownloadingSpeed, percent, speedText);
+            }
+            if (downloaded > 0L && total > 0L) {
+                return LocaleController.formatString(R.string.ProDownloadQueueStatusDownloadingProgress, percent);
+            }
+            return LocaleController.getString(R.string.ProDownloadQueueStatusDownloading);
+        }
+        if (state == DownloadQueuePolicy.ItemState.QUEUED) {
+            if (queuePositionOneBased > 0) {
+                return LocaleController.formatString(R.string.ProDownloadQueueStatusQueuedPosition, queuePositionOneBased);
+            }
+            return LocaleController.getString(R.string.ProDownloadQueueStatusQueued);
+        }
+        if (downloaded > 0L && total > 0L && percent > 0 && percent < 100) {
+            return LocaleController.formatString(R.string.ProDownloadQueueStatusPausedProgress, percent);
+        }
+        return LocaleController.getString(R.string.ProDownloadQueueStatusPaused);
+    }
+
+    private void bindQueueMetadata(QueueRowView rowView, MessageObject messageObject, int listIndex, boolean inQueue, boolean hideMenu) {
+        if (!inQueue || messageObject == null) {
+            rowView.bindQueueState(false, null, DownloadQueuePolicy.ItemState.PAUSED, false, false, null);
+            return;
+        }
+        DownloadQueuePolicy.ItemState state = listIndex >= 0 && listIndex < currentItemStates.size()
+                ? currentItemStates.get(listIndex)
+                : DownloadController.getInstance(currentAccount).getDownloadItemState(messageObject);
+        int controllerIndex = DownloadController.getInstance(currentAccount).getDownloadQueueIndex(messageObject);
+        int positionOneBased = controllerIndex >= 0 ? controllerIndex + 1 : (listIndex >= 0 ? listIndex + 1 : -1);
+        String statusText = formatQueueItemStatus(messageObject, state, positionOneBased);
+        boolean showMenu = !hideMenu;
+        boolean needDivider = listIndex < currentLoadingFiles.size() - 1;
+        rowView.bindQueueState(true, statusText, state, showMenu, needDivider, anchor -> showQueueItemMenu(anchor, messageObject));
+    }
+
+    private void showQueueItemMenu(View anchorView, MessageObject messageObject) {
+        if (parentFragment == null || anchorView == null || messageObject == null || !isAttachedToWindow()) {
+            return;
+        }
+        dismissCurrentItemOptions();
+        DownloadController controller = DownloadController.getInstance(currentAccount);
+        int queueIndex = controller.getDownloadQueueIndex(messageObject);
+        boolean canPrioritize = queueIndex > 0;
+        boolean paused = controller.isDownloadPaused(messageObject);
+
+        ItemOptions options = ItemOptions.makeOptions(parentFragment, anchorView);
+        options.addIf(
+                canPrioritize,
+                R.drawable.msg_go_up,
+                LocaleController.getString(R.string.ProDownloadQueueDownloadFirst),
+                () -> {
+                    controller.prioritizeDownload(messageObject);
+                    update(true);
+                }
+        );
+        options.add(
+                paused ? R.drawable.msg_round_play_m : R.drawable.msg_round_pause_m,
+                LocaleController.getString(paused ? R.string.ProDownloadQueueResume : R.string.ProDownloadQueuePause),
+                () -> {
+                    if (paused) {
+                        controller.resumeDownload(messageObject);
+                    } else {
+                        controller.pauseDownload(messageObject);
+                    }
+                    update(true);
+                }
+        );
+        options.addIf(
+                uiCallback != null,
+                R.drawable.msg_message,
+                LocaleController.getString(R.string.ProDownloadQueueGoToMessage),
+                () -> {
+                    if (uiCallback != null) {
+                        uiCallback.goToMessage(messageObject);
+                    }
+                }
+        );
+        options.add(
+                R.drawable.msg_delete,
+                LocaleController.getString(R.string.ProDownloadQueueCancelRemove),
+                true,
+                () -> {
+                    controller.cancelAndRemoveDownload(messageObject);
+                    update(true);
+                }
+        );
+        options.setGravity(LocaleController.isRTL ? Gravity.LEFT : Gravity.RIGHT);
+        options.setOnDismiss(() -> {
+            if (currentItemOptions == options) {
+                currentItemOptions = null;
+            }
+        });
+        currentItemOptions = options;
+        options.show();
+    }
+
+    private void dismissCurrentItemOptions() {
+        if (currentItemOptions != null) {
+            currentItemOptions.dismiss();
+            currentItemOptions = null;
+        }
+    }
+
+    private void handleFileProgressUpdate(String fileName, long loadedSize, long totalSize) {
+        if (TextUtils.isEmpty(fileName) || currentLoadingFiles.isEmpty() || !isAttachedToWindow()) {
+            return;
+        }
+        long now = SystemClock.elapsedRealtime();
+        SpeedSample sample = speedSamples.get(fileName);
+        if (sample == null) {
+            sample = new SpeedSample();
+            sample.lastBytes = loadedSize;
+            sample.lastSampleTimeMs = now;
+            speedSamples.put(fileName, sample);
+        } else {
+            long dt = now - sample.lastSampleTimeMs;
+            if (loadedSize < sample.lastBytes) {
+                sample.lastBytes = loadedSize;
+                sample.lastSampleTimeMs = now;
+                sample.speedBytesPerSec = 0L;
+            } else if (dt >= SPEED_SAMPLE_MIN_INTERVAL_MS) {
+                long instantSpeed = DownloadQueuePolicy.computeSpeedBytesPerSec(sample.lastBytes, sample.lastSampleTimeMs, loadedSize, now);
+                sample.speedBytesPerSec = sample.speedBytesPerSec > 0L
+                        ? (sample.speedBytesPerSec * 2L + instantSpeed) / 3L
+                        : instantSpeed;
+                sample.lastBytes = loadedSize;
+                sample.lastSampleTimeMs = now;
+            }
+        }
+        if (now - sample.lastUiUpdateTimeMs < PROGRESS_BIND_THROTTLE_MS && loadedSize < totalSize) {
+            return;
+        }
+        sample.lastUiUpdateTimeMs = now;
+
+        DownloadQueuePolicy.QueueSummary previousSummary = currentQueueSummary;
+        refreshQueueStateSnapshot();
+        boolean summaryChanged = !previousSummary.equals(currentQueueSummary);
+
+        for (int i = 0; i < recyclerListView.getChildCount(); i++) {
+            View child = recyclerListView.getChildAt(i);
+            int p = recyclerListView.getChildAdapterPosition(child);
+            if (summaryChanged && child instanceof QueueHeaderCell && p == downloadingFilesHeader) {
+                ((QueueHeaderCell) child).bind(
+                        formatQueueHeaderSummary(currentQueueSummary),
+                        hasCurrentDownload ? LocaleController.getString(R.string.PauseAll) : LocaleController.getString(R.string.ResumeAll),
+                        hasCurrentDownload
+                );
+            } else if (p >= downloadingFilesStartRow && p < downloadingFilesEndRow && child instanceof QueueRowView) {
+                int listIndex = p - downloadingFilesStartRow;
+                if (listIndex >= 0 && listIndex < currentLoadingFiles.size()) {
+                    MessageObject msg = currentLoadingFiles.get(listIndex);
+                    if (msg != null && fileName.equals(msg.getFileName())) {
+                        boolean showReorder = uiCallback != null && uiCallback.actionModeShowing();
+                        bindQueueMetadata((QueueRowView) child, msg, listIndex, true, showReorder);
+                    }
+                }
+            }
         }
     }
 
@@ -522,17 +782,22 @@ public class SearchDownloadsContainer extends FrameLayout implements Notificatio
             View view;
             if (viewType == 0) {
                 view = new GraySectionCell(parent.getContext());
-            } else if (viewType == 1){
-                Cell sharedDocumentCell = new Cell(parent.getContext());
-                view = sharedDocumentCell;
-            } else {
-                SharedAudioCell sharedAudioCell = new SharedAudioCell(parent.getContext()) {
-                    @Override
-                    public boolean needPlayMessage(MessageObject messageObject) {
-                        return MediaController.getInstance().playMessage(messageObject);
+            } else if (viewType == 3) {
+                QueueHeaderCell headerCell = new QueueHeaderCell(parent.getContext());
+                headerCell.setActionClickListener(v -> {
+                    DownloadController controller = DownloadController.getInstance(currentAccount);
+                    if (hasCurrentDownload) {
+                        controller.pauseAllDownloads();
+                    } else {
+                        controller.resumeAllDownloads();
                     }
-                };
-                view = sharedAudioCell;
+                    update(true);
+                });
+                view = headerCell;
+            } else if (viewType == 1) {
+                view = new Cell(parent.getContext());
+            } else {
+                view = new AudioCell(parent.getContext());
             }
             view.setLayoutParams(new RecyclerView.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
             return new RecyclerListView.Holder(view);
@@ -542,30 +807,16 @@ public class SearchDownloadsContainer extends FrameLayout implements Notificatio
         @Override
         public void onBindViewHolder(@NonNull RecyclerView.ViewHolder holder, int position) {
             int type = holder.getItemViewType();
-            if (type == 0) {
+            if (type == 3) {
+                QueueHeaderCell headerCell = (QueueHeaderCell) holder.itemView;
+                headerCell.bind(
+                        formatQueueHeaderSummary(currentQueueSummary),
+                        hasCurrentDownload ? LocaleController.getString(R.string.PauseAll) : LocaleController.getString(R.string.ResumeAll),
+                        hasCurrentDownload
+                );
+            } else if (type == 0) {
                 GraySectionCell graySectionCell = (GraySectionCell) holder.itemView;
-                if (position == downloadingFilesHeader) {
-                    String header = LocaleController.getString(R.string.Downloading);
-                    if (graySectionCell.getText().equals(header)) {
-                        graySectionCell.setRightText(hasCurrentDownload ? LocaleController.getString(R.string.PauseAll) : LocaleController.getString(R.string.ResumeAll), hasCurrentDownload);
-                    } else {
-                        graySectionCell.setText(header, hasCurrentDownload ? LocaleController.getString(R.string.PauseAll) : LocaleController.getString(R.string.ResumeAll), new OnClickListener() {
-                            @Override
-                            public void onClick(View view) {
-                                for (int i = 0; i < currentLoadingFiles.size(); i++) {
-                                    MessageObject messageObject = currentLoadingFiles.get(i);
-                                    if (hasCurrentDownload) {
-                                        AccountInstance.getInstance(UserConfig.selectedAccount).getFileLoader().cancelLoadFile(messageObject.getDocument());
-                                    } else {
-                                        AccountInstance.getInstance(UserConfig.selectedAccount).getFileLoader().loadFile(messageObject.getDocument(), messageObject, FileLoader.PRIORITY_LOW, 0);
-                                        DownloadController.getInstance(currentAccount).updateFilesLoadingPriority();
-                                    }
-                                }
-                                update(true);
-                            }
-                        });
-                    }
-                } else if (position == recentFilesHeader) {
+                if (position == recentFilesHeader) {
                     graySectionCell.setText(LocaleController.getString(R.string.RecentlyDownloaded), LocaleController.getString(R.string.Settings),
                             view -> DownloadsInfoBottomSheet.show(parentActivity, parentFragment)
                     );
@@ -573,22 +824,28 @@ public class SearchDownloadsContainer extends FrameLayout implements Notificatio
             } else {
                 MessageObject messageObject = getMessage(position);
                 if (messageObject != null) {
-                    boolean showReorder = uiCallback.actionModeShowing() && position >= downloadingFilesStartRow && position < downloadingFilesEndRow;
+                    boolean inQueue = position >= downloadingFilesStartRow && position < downloadingFilesEndRow;
+                    int listIndex = inQueue ? position - downloadingFilesStartRow : -1;
+                    boolean showReorder = uiCallback.actionModeShowing() && inQueue;
                     if (type == 1) {
                         Cell view = (Cell) holder.itemView;
                         ThemeBind.backgroundColor(view, Theme.key_windowBackgroundWhite);
                         int oldId = view.sharedDocumentCell.getMessage() == null ? 0 : view.sharedDocumentCell.getMessage().getId();
-                        view.sharedDocumentCell.setDocument(messageObject, true);
+                        view.sharedDocumentCell.setDocument(messageObject, !inQueue);
                         messageHashIdTmp.set(view.sharedDocumentCell.getMessage().getId(), view.sharedDocumentCell.getMessage().getDialogId());
                         view.sharedDocumentCell.setChecked(uiCallback.isSelected(messageHashIdTmp), oldId == messageObject.getId());
                         view.sharedDocumentCell.showReorderIcon(showReorder, oldId == messageObject.getId());
+                        bindQueueMetadata(view, messageObject, listIndex, inQueue, showReorder);
                     } else if (type == 2) {
-                        SharedAudioCell sharedAudioCell = (SharedAudioCell) holder.itemView;
+                        AudioCell view = (AudioCell) holder.itemView;
+                        ThemeBind.backgroundColor(view, Theme.key_windowBackgroundWhite);
+                        SharedAudioCell sharedAudioCell = view.sharedAudioCell;
                         int oldId = sharedAudioCell.getMessage() == null ? 0 : sharedAudioCell.getMessage().getId();
-                        sharedAudioCell.setMessageObject(messageObject, true);
+                        sharedAudioCell.setMessageObject(messageObject, !inQueue);
                         messageHashIdTmp.set(sharedAudioCell.getMessage().getId(), sharedAudioCell.getMessage().getDialogId());
                         sharedAudioCell.setChecked(uiCallback.isSelected(messageHashIdTmp), oldId == messageObject.getId());
                         sharedAudioCell.showReorderIcon(showReorder, oldId == messageObject.getId());
+                        bindQueueMetadata(view, messageObject, listIndex, inQueue, showReorder);
                     }
                 }
             }
@@ -596,7 +853,10 @@ public class SearchDownloadsContainer extends FrameLayout implements Notificatio
 
         @Override
         public int getItemViewType(int position) {
-            if (position == downloadingFilesHeader || position == recentFilesHeader) {
+            if (position == downloadingFilesHeader) {
+                return 3;
+            }
+            if (position == recentFilesHeader) {
                 return 0;
             }
             MessageObject messageObject = getMessage(position);
@@ -633,6 +893,7 @@ public class SearchDownloadsContainer extends FrameLayout implements Notificatio
     protected void onAttachedToWindow() {
         super.onAttachedToWindow();
         NotificationCenter.getInstance(currentAccount).addWeakObserver(this, NotificationCenter.onDownloadingFilesChanged);
+        NotificationCenter.getInstance(currentAccount).addWeakObserver(this, NotificationCenter.fileLoadProgressChanged);
         NotificationCenter.getInstance(currentAccount).addWeakObserver(this, NotificationCenter.premiumFloodWaitReceived);
         if (getVisibility() == View.VISIBLE) {
             DownloadController.getInstance(currentAccount).clearUnviewedDownloads();
@@ -645,7 +906,14 @@ public class SearchDownloadsContainer extends FrameLayout implements Notificatio
     protected void onDetachedFromWindow() {
         super.onDetachedFromWindow();
         NotificationCenter.getInstance(currentAccount).removeObserver(this, NotificationCenter.onDownloadingFilesChanged);
+        NotificationCenter.getInstance(currentAccount).removeObserver(this, NotificationCenter.fileLoadProgressChanged);
         NotificationCenter.getInstance(currentAccount).removeObserver(this, NotificationCenter.premiumFloodWaitReceived);
+        if (lastSearchRunnable != null) {
+            Utilities.searchQueue.cancelRunnable(lastSearchRunnable);
+            lastSearchRunnable = null;
+        }
+        speedSamples.clear();
+        dismissCurrentItemOptions();
     }
 
 
@@ -656,26 +924,308 @@ public class SearchDownloadsContainer extends FrameLayout implements Notificatio
                 DownloadController.getInstance(currentAccount).clearUnviewedDownloads();
             }
             update(true);
+        } else if (id == NotificationCenter.fileLoadProgressChanged) {
+            if (args != null && args.length >= 3 && args[0] instanceof String && args[1] instanceof Long && args[2] instanceof Long) {
+                handleFileProgressUpdate((String) args[0], (Long) args[1], (Long) args[2]);
+            }
         } else if (id == NotificationCenter.premiumFloodWaitReceived) {
             checkItemsFloodWait();
         }
     }
 
-    private class Cell extends FrameLayout {
+    private interface QueueRowView {
+        void bindQueueState(boolean isQueueItem, String statusText, DownloadQueuePolicy.ItemState state, boolean showMenu, boolean needDivider, OnClickListener menuClickListener);
+    }
 
-        SharedDocumentCell sharedDocumentCell;
+    private static class QueueHeaderCell extends LinearLayout implements Theme.Colorable {
+
+        private final TextView summaryTextView;
+        private final TextView actionTextView;
+        private boolean isPauseAction;
+
+        QueueHeaderCell(@NonNull Context context) {
+            super(context);
+            setOrientation(HORIZONTAL);
+            setGravity(Gravity.CENTER_VERTICAL);
+            setPadding(AndroidUtilities.dp(16), 0, AndroidUtilities.dp(10), 0);
+            setMinimumHeight(AndroidUtilities.dp(36));
+            ThemeBind.backgroundColor(this, Theme.key_graySection);
+
+            summaryTextView = new TextView(context);
+            summaryTextView.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 13.5f);
+            summaryTextView.setTypeface(AndroidUtilities.bold());
+            summaryTextView.setSingleLine(true);
+            summaryTextView.setEllipsize(TextUtils.TruncateAt.END);
+            summaryTextView.setGravity((LocaleController.isRTL ? Gravity.RIGHT : Gravity.LEFT) | Gravity.CENTER_VERTICAL);
+            ThemeBind.textColor(summaryTextView, Theme.key_graySectionText);
+
+            actionTextView = new TextView(context);
+            actionTextView.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 13.5f);
+            actionTextView.setTypeface(AndroidUtilities.bold());
+            actionTextView.setSingleLine(true);
+            actionTextView.setGravity(Gravity.CENTER);
+            actionTextView.setPadding(AndroidUtilities.dp(8), AndroidUtilities.dp(6), AndroidUtilities.dp(8), AndroidUtilities.dp(6));
+            actionTextView.setBackground(Theme.createSelectorDrawable(Theme.getColor(Theme.key_listSelector), Theme.RIPPLE_MASK_ROUNDRECT_6DP));
+
+            LayoutParams summaryLp = new LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f);
+            LayoutParams actionLp = new LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT);
+            if (LocaleController.isRTL) {
+                summaryLp.leftMargin = AndroidUtilities.dp(8);
+                addView(actionTextView, actionLp);
+                addView(summaryTextView, summaryLp);
+            } else {
+                summaryLp.rightMargin = AndroidUtilities.dp(8);
+                addView(summaryTextView, summaryLp);
+                addView(actionTextView, actionLp);
+            }
+            updateColors();
+        }
+
+        void setActionClickListener(OnClickListener listener) {
+            actionTextView.setOnClickListener(listener);
+        }
+
+        void bind(String summary, String actionText, boolean isPause) {
+            this.isPauseAction = isPause;
+            summaryTextView.setText(summary);
+            actionTextView.setText(actionText);
+            updateColors();
+        }
+
+        @Override
+        public void updateColors() {
+            setBackgroundColor(Theme.getColor(Theme.key_graySection));
+            summaryTextView.setTextColor(Theme.getColor(Theme.key_graySectionText));
+            int actionColorKey = isPauseAction ? Theme.key_graySectionText : Theme.key_windowBackgroundWhiteBlueText4;
+            actionTextView.setTextColor(Theme.getColor(actionColorKey));
+        }
+    }
+
+    private static void applyStatusBadgeStyle(TextView badgeView, GradientDrawable badgeBg, DownloadQueuePolicy.ItemState state) {
+        int color;
+        if (state == DownloadQueuePolicy.ItemState.ACTIVE) {
+            color = Theme.getColor(Theme.key_windowBackgroundWhiteBlueText2);
+        } else {
+            color = Theme.getColor(Theme.key_windowBackgroundWhiteGrayText3);
+        }
+        badgeView.setTextColor(color);
+        badgeBg.setColor(ColorUtils.setAlphaComponent(color, state == DownloadQueuePolicy.ItemState.PAUSED ? 30 : 22));
+    }
+
+    private static ImageView createQueueMenuButton(Context context) {
+        ImageView button = new ImageView(context);
+        button.setScaleType(ImageView.ScaleType.CENTER);
+        button.setImageResource(R.drawable.ic_ab_other);
+        button.setColorFilter(new PorterDuffColorFilter(Theme.getColor(Theme.key_windowBackgroundWhiteGrayIcon), PorterDuff.Mode.MULTIPLY));
+        button.setBackground(Theme.createSelectorDrawable(Theme.getColor(Theme.key_listSelector)));
+        button.setContentDescription(LocaleController.getString(R.string.ProDownloadQueueItemActions));
+        button.setVisibility(GONE);
+        return button;
+    }
+
+    private class Cell extends LinearLayout implements QueueRowView, Theme.Colorable {
+
+        final SharedDocumentCell sharedDocumentCell;
+        private final ImageView menuButton;
+        private final FrameLayout statusContainer;
+        private final TextView statusBadgeView;
+        private final GradientDrawable statusBadgeBg;
+        private final View dividerView;
+        private DownloadQueuePolicy.ItemState lastState = DownloadQueuePolicy.ItemState.PAUSED;
 
         public Cell(@NonNull Context context) {
             super(context);
+            setOrientation(VERTICAL);
+
+            FrameLayout contentRow = new FrameLayout(context);
             sharedDocumentCell = new SharedDocumentCell(context, SharedDocumentCell.VIEW_TYPE_GLOBAL_SEARCH);
             sharedDocumentCell.rightDateTextView.setVisibility(View.GONE);
-            addView(sharedDocumentCell);
+            contentRow.addView(sharedDocumentCell, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
+
+            menuButton = createQueueMenuButton(context);
+            int menuGravity = Gravity.CENTER_VERTICAL | (LocaleController.isRTL ? Gravity.LEFT : Gravity.RIGHT);
+            contentRow.addView(menuButton, LayoutHelper.createFrame(40, 48, menuGravity, LocaleController.isRTL ? 4 : 0, 0, LocaleController.isRTL ? 0 : 4, 0));
+            addView(contentRow, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
+
+            statusContainer = new FrameLayout(context);
+            statusBadgeBg = new GradientDrawable();
+            statusBadgeBg.setCornerRadius(AndroidUtilities.dp(6));
+            statusBadgeView = new TextView(context);
+            statusBadgeView.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 11.5f);
+            statusBadgeView.setTypeface(AndroidUtilities.bold());
+            statusBadgeView.setSingleLine(true);
+            statusBadgeView.setEllipsize(TextUtils.TruncateAt.END);
+            statusBadgeView.setPadding(AndroidUtilities.dp(7), AndroidUtilities.dp(2), AndroidUtilities.dp(7), AndroidUtilities.dp(2));
+            statusBadgeView.setBackground(statusBadgeBg);
+            statusContainer.addView(statusBadgeView, LayoutHelper.createFrame(LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT, LocaleController.isRTL ? Gravity.RIGHT : Gravity.LEFT));
+            statusContainer.setVisibility(GONE);
+            addView(statusContainer, LayoutHelper.createLinear(
+                    LayoutHelper.MATCH_PARENT,
+                    LayoutHelper.WRAP_CONTENT,
+                    LocaleController.isRTL ? 16 : 72,
+                    0,
+                    LocaleController.isRTL ? 72 : 16,
+                    7
+            ));
+
+            dividerView = new View(context);
+            ThemeBind.backgroundColor(dividerView, Theme.key_divider);
+            dividerView.setVisibility(GONE);
+            LayoutParams divLp = new LayoutParams(LayoutHelper.MATCH_PARENT, 1);
+            if (LocaleController.isRTL) {
+                divLp.rightMargin = AndroidUtilities.dp(72);
+            } else {
+                divLp.leftMargin = AndroidUtilities.dp(72);
+            }
+            addView(dividerView, divLp);
+        }
+
+        @Override
+        public void bindQueueState(boolean isQueueItem, String statusText, DownloadQueuePolicy.ItemState state, boolean showMenu, boolean needDivider, OnClickListener menuClickListener) {
+            lastState = state != null ? state : DownloadQueuePolicy.ItemState.PAUSED;
+            FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) sharedDocumentCell.getLayoutParams();
+            int endMargin = (isQueueItem && showMenu) ? AndroidUtilities.dp(40) : 0;
+            if (LocaleController.isRTL) {
+                if (lp.leftMargin != endMargin) {
+                    lp.leftMargin = endMargin;
+                    sharedDocumentCell.setLayoutParams(lp);
+                }
+            } else {
+                if (lp.rightMargin != endMargin) {
+                    lp.rightMargin = endMargin;
+                    sharedDocumentCell.setLayoutParams(lp);
+                }
+            }
+            if (isQueueItem) {
+                statusContainer.setVisibility(VISIBLE);
+                statusBadgeView.setText(statusText);
+                applyStatusBadgeStyle(statusBadgeView, statusBadgeBg, lastState);
+                menuButton.setVisibility(showMenu ? VISIBLE : GONE);
+                menuButton.setOnClickListener(showMenu ? menuClickListener : null);
+                dividerView.setVisibility(needDivider ? VISIBLE : GONE);
+            } else {
+                statusContainer.setVisibility(GONE);
+                menuButton.setVisibility(GONE);
+                menuButton.setOnClickListener(null);
+                dividerView.setVisibility(GONE);
+            }
+        }
+
+        @Override
+        public void updateColors() {
+            menuButton.setColorFilter(new PorterDuffColorFilter(Theme.getColor(Theme.key_windowBackgroundWhiteGrayIcon), PorterDuff.Mode.MULTIPLY));
+            applyStatusBadgeStyle(statusBadgeView, statusBadgeBg, lastState);
         }
 
         @Override
         public void onInitializeAccessibilityNodeInfo(AccessibilityNodeInfo info) {
             super.onInitializeAccessibilityNodeInfo(info);
             sharedDocumentCell.onInitializeAccessibilityNodeInfo(info);
+        }
+    }
+
+    private class AudioCell extends LinearLayout implements QueueRowView, Theme.Colorable {
+
+        final SharedAudioCell sharedAudioCell;
+        private final ImageView menuButton;
+        private final FrameLayout statusContainer;
+        private final TextView statusBadgeView;
+        private final GradientDrawable statusBadgeBg;
+        private final View dividerView;
+        private DownloadQueuePolicy.ItemState lastState = DownloadQueuePolicy.ItemState.PAUSED;
+
+        public AudioCell(@NonNull Context context) {
+            super(context);
+            setOrientation(VERTICAL);
+
+            FrameLayout contentRow = new FrameLayout(context);
+            sharedAudioCell = new SharedAudioCell(context) {
+                @Override
+                public boolean needPlayMessage(MessageObject messageObject) {
+                    return MediaController.getInstance().playMessage(messageObject);
+                }
+            };
+            contentRow.addView(sharedAudioCell, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
+
+            menuButton = createQueueMenuButton(context);
+            int menuGravity = Gravity.CENTER_VERTICAL | (LocaleController.isRTL ? Gravity.LEFT : Gravity.RIGHT);
+            contentRow.addView(menuButton, LayoutHelper.createFrame(40, 48, menuGravity, LocaleController.isRTL ? 4 : 0, 0, LocaleController.isRTL ? 0 : 4, 0));
+            addView(contentRow, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
+
+            statusContainer = new FrameLayout(context);
+            statusBadgeBg = new GradientDrawable();
+            statusBadgeBg.setCornerRadius(AndroidUtilities.dp(6));
+            statusBadgeView = new TextView(context);
+            statusBadgeView.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 11.5f);
+            statusBadgeView.setTypeface(AndroidUtilities.bold());
+            statusBadgeView.setSingleLine(true);
+            statusBadgeView.setEllipsize(TextUtils.TruncateAt.END);
+            statusBadgeView.setPadding(AndroidUtilities.dp(7), AndroidUtilities.dp(2), AndroidUtilities.dp(7), AndroidUtilities.dp(2));
+            statusBadgeView.setBackground(statusBadgeBg);
+            statusContainer.addView(statusBadgeView, LayoutHelper.createFrame(LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT, LocaleController.isRTL ? Gravity.RIGHT : Gravity.LEFT));
+            statusContainer.setVisibility(GONE);
+            addView(statusContainer, LayoutHelper.createLinear(
+                    LayoutHelper.MATCH_PARENT,
+                    LayoutHelper.WRAP_CONTENT,
+                    LocaleController.isRTL ? 16 : 72,
+                    0,
+                    LocaleController.isRTL ? 72 : 16,
+                    7
+            ));
+
+            dividerView = new View(context);
+            ThemeBind.backgroundColor(dividerView, Theme.key_divider);
+            dividerView.setVisibility(GONE);
+            LayoutParams divLp = new LayoutParams(LayoutHelper.MATCH_PARENT, 1);
+            if (LocaleController.isRTL) {
+                divLp.rightMargin = AndroidUtilities.dp(72);
+            } else {
+                divLp.leftMargin = AndroidUtilities.dp(72);
+            }
+            addView(dividerView, divLp);
+        }
+
+        @Override
+        public void bindQueueState(boolean isQueueItem, String statusText, DownloadQueuePolicy.ItemState state, boolean showMenu, boolean needDivider, OnClickListener menuClickListener) {
+            lastState = state != null ? state : DownloadQueuePolicy.ItemState.PAUSED;
+            FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) sharedAudioCell.getLayoutParams();
+            int endMargin = (isQueueItem && showMenu) ? AndroidUtilities.dp(40) : 0;
+            if (LocaleController.isRTL) {
+                if (lp.leftMargin != endMargin) {
+                    lp.leftMargin = endMargin;
+                    sharedAudioCell.setLayoutParams(lp);
+                }
+            } else {
+                if (lp.rightMargin != endMargin) {
+                    lp.rightMargin = endMargin;
+                    sharedAudioCell.setLayoutParams(lp);
+                }
+            }
+            if (isQueueItem) {
+                statusContainer.setVisibility(VISIBLE);
+                statusBadgeView.setText(statusText);
+                applyStatusBadgeStyle(statusBadgeView, statusBadgeBg, lastState);
+                menuButton.setVisibility(showMenu ? VISIBLE : GONE);
+                menuButton.setOnClickListener(showMenu ? menuClickListener : null);
+                dividerView.setVisibility(needDivider ? VISIBLE : GONE);
+            } else {
+                statusContainer.setVisibility(GONE);
+                menuButton.setVisibility(GONE);
+                menuButton.setOnClickListener(null);
+                dividerView.setVisibility(GONE);
+            }
+        }
+
+        @Override
+        public void updateColors() {
+            menuButton.setColorFilter(new PorterDuffColorFilter(Theme.getColor(Theme.key_windowBackgroundWhiteGrayIcon), PorterDuff.Mode.MULTIPLY));
+            applyStatusBadgeStyle(statusBadgeView, statusBadgeBg, lastState);
+        }
+
+        @Override
+        public void onInitializeAccessibilityNodeInfo(AccessibilityNodeInfo info) {
+            super.onInitializeAccessibilityNodeInfo(info);
+            sharedAudioCell.onInitializeAccessibilityNodeInfo(info);
         }
     }
 
@@ -756,6 +1306,19 @@ public class SearchDownloadsContainer extends FrameLayout implements Notificatio
         public void clearView(RecyclerView recyclerView, RecyclerView.ViewHolder viewHolder) {
             super.clearView(recyclerView, viewHolder);
             viewHolder.itemView.setPressed(false);
+            if (!currentLoadingFiles.isEmpty()) {
+                refreshQueueStateSnapshot();
+                for (int i = 0; i < recyclerListView.getChildCount(); i++) {
+                    View child = recyclerListView.getChildAt(i);
+                    int p = recyclerListView.getChildAdapterPosition(child);
+                    if (p >= downloadingFilesStartRow && p < downloadingFilesEndRow && child instanceof QueueRowView) {
+                        int listIndex = p - downloadingFilesStartRow;
+                        if (listIndex >= 0 && listIndex < currentLoadingFiles.size()) {
+                            bindQueueMetadata((QueueRowView) child, currentLoadingFiles.get(listIndex), listIndex, true, uiCallback != null && uiCallback.actionModeShowing());
+                        }
+                    }
+                }
+            }
         }
     }
 

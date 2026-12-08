@@ -781,8 +781,24 @@ public class FileLoader extends BaseController {
         return false;
     }
 
+    public static final int LOADING_QUEUE_STATE_IDLE = 0;
+    public static final int LOADING_QUEUE_STATE_ACTIVE = 1;
+    public static final int LOADING_QUEUE_STATE_QUEUED = 2;
+    public static final int LOADING_QUEUE_STATE_STARTING = 3;
+
     public boolean isLoadingFile(final String fileName) {
         return fileName != null && loadOperationPathsUI.containsKey(fileName);
+    }
+
+    public int getLoadingFileQueueState(final String fileName) {
+        if (fileName == null || !loadOperationPathsUI.containsKey(fileName)) {
+            return LOADING_QUEUE_STATE_IDLE;
+        }
+        FileLoadOperation operation = loadOperationPaths.get(fileName);
+        if (operation == null) {
+            return LOADING_QUEUE_STATE_STARTING;
+        }
+        return operation.isActivelyDownloading() ? LOADING_QUEUE_STATE_ACTIVE : LOADING_QUEUE_STATE_QUEUED;
     }
 
     public float getBufferedProgressFromPosition(final float position, final String fileName) {
@@ -1080,7 +1096,10 @@ public class FileLoader extends BaseController {
                 if (BuildVars.LOGS_ENABLED && document != null) {
                     FileLog.d((reason == 1 ? "download cancelled" : "download failed") + " account=" + currentAccount + " key=" + Integer.toHexString(fileName.hashCode()));
                 }
-                loadOperationPathsUI.remove(fileName);
+                FileLoadOperation currentOperation = loadOperationPaths.get(fileName);
+                if (currentOperation == operation || (currentOperation == null && reason != 1)) {
+                    loadOperationPathsUI.remove(fileName);
+                }
                 checkDownloadQueue(operation, operation.getQueue());
                 if (delegate != null) {
                     delegate.fileDidFailedLoad(fileName, reason);
