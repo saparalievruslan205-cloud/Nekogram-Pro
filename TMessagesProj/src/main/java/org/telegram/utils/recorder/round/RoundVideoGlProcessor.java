@@ -579,7 +579,8 @@ final class RoundVideoGlProcessor {
                 outputSize,
                 inputSize,
                 sourceCropSize,
-                compositionEnabled
+                compositionEnabled,
+                diagnostics
         );
         overlayRenderer.setDisplayRotation(displayRotation);
         GLES20.glViewport(0, 0, outputSize, outputSize);

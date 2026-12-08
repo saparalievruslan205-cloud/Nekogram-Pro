@@ -75,17 +75,13 @@ final class RoundVideoTranscoder {
             extractor.seekTo(decodeFromUs, MediaExtractor.SEEK_TO_PREVIOUS_SYNC);
             MediaFormat inputFormat = extractor.getTrackFormat(track);
 
-            encoder = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_VIDEO_AVC);
-            encoder.configure(
-                    RoundVideoCodecRecorder.createVideoEncoderFormat(
-                            outputSize,
-                            videoBitrate,
-                            videoFrameRate
-                    ),
-                    null,
-                    null,
-                    MediaCodec.CONFIGURE_FLAG_ENCODE
-            );
+            encoder = RoundVideoCodecRecorder.createAndConfigureVideoEncoder(
+                    outputSize,
+                    videoBitrate,
+                    videoFrameRate,
+                    false,
+                    null
+            ).codec;
             encoderSurface = encoder.createInputSurface();
             encoder.start();
             renderer = new FrameRenderer(encoderSurface, outputSize);

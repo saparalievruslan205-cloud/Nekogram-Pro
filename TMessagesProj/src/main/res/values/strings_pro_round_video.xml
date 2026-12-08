@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Round video quality enhancements -->
+    <string name="ProRoundVideoQualityTitle">Enhanced round video quality</string>
+    <string name="ProRoundVideoQualityDesc">Low-light noise reduction, natural color correction, and cleaner encoding</string>
+</resources>

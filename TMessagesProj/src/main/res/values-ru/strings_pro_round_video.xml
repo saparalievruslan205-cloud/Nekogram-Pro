@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Улучшение качества кружков -->
+    <string name="ProRoundVideoQualityTitle">Улучшение качества кружков</string>
+    <string name="ProRoundVideoQualityDesc">Снижение шумов при слабом освещении, натуральная цветокоррекция и более чистое кодирование</string>
+</resources>

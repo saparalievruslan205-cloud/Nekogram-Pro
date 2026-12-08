@@ -127,6 +127,9 @@ import javax.microedition.khronos.egl.EGLDisplay;
 import javax.microedition.khronos.egl.EGLSurface;
 
 import tw.nekomimi.nekogram.NekoConfig;
+import tw.nekomimi.nekogram.roundvideo.RoundVideoEncoderTuning;
+import tw.nekomimi.nekogram.roundvideo.RoundVideoGlShader;
+import tw.nekomimi.nekogram.roundvideo.RoundVideoQualityConfig;
 
 @SuppressLint("ViewConstructor")
 public class InstantCameraView extends InstantCameraViewBase implements NotificationCenter.NotificationCenterDelegate {
@@ -1457,6 +1460,39 @@ public class InstantCameraView extends InstantCameraViewBase implements Notifica
         return shader;
     }
 
+    private int buildShaderProgram(String vertexShaderSource, String fragmentShaderSource) {
+        int vertexShader = loadShader(GLES20.GL_VERTEX_SHADER, vertexShaderSource);
+        if (vertexShader == 0) {
+            return 0;
+        }
+        int fragmentShader = loadShader(GLES20.GL_FRAGMENT_SHADER, fragmentShaderSource);
+        if (fragmentShader == 0) {
+            GLES20.glDeleteShader(vertexShader);
+            return 0;
+        }
+        int program = GLES20.glCreateProgram();
+        if (program == 0) {
+            GLES20.glDeleteShader(vertexShader);
+            GLES20.glDeleteShader(fragmentShader);
+            return 0;
+        }
+        GLES20.glAttachShader(program, vertexShader);
+        GLES20.glAttachShader(program, fragmentShader);
+        GLES20.glLinkProgram(program);
+        GLES20.glDeleteShader(vertexShader);
+        GLES20.glDeleteShader(fragmentShader);
+        int[] linkStatus = new int[1];
+        GLES20.glGetProgramiv(program, GLES20.GL_LINK_STATUS, linkStatus, 0);
+        if (linkStatus[0] == 0) {
+            if (BuildVars.LOGS_ENABLED) {
+                FileLog.e("InstantCamera failed link shader: " + GLES20.glGetProgramInfoLog(program));
+            }
+            GLES20.glDeleteProgram(program);
+            return 0;
+        }
+        return program;
+    }
+
     private Timer progressTimer;
 
     private void startProgressTimer() {
@@ -1544,6 +1580,8 @@ public class InstantCameraView extends InstantCameraViewBase implements Notifica
         private int textureMatrixHandle;
         private int positionHandle;
         private int textureHandle;
+        private int enhanceTexelSizeHandle = -1;
+        private int enhanceStrengthHandle = -1;
 
         private boolean recording;
 
@@ -1702,27 +1740,28 @@ public class InstantCameraView extends InstantCameraViewBase implements Notifica
 
             android.opengl.Matrix.setIdentityM(mSTMatrix, 0);
 
-            int vertexShader = loadShader(GLES20.GL_VERTEX_SHADER, VERTEX_SHADER);
-            int fragmentShader = loadShader(GLES20.GL_FRAGMENT_SHADER, FRAGMENT_SCREEN_SHADER);
-            if (vertexShader != 0 && fragmentShader != 0) {
-                drawProgram = GLES20.glCreateProgram();
-                GLES20.glAttachShader(drawProgram, vertexShader);
-                GLES20.glAttachShader(drawProgram, fragmentShader);
-                GLES20.glLinkProgram(drawProgram);
-                int[] linkStatus = new int[1];
-                GLES20.glGetProgramiv(drawProgram, GLES20.GL_LINK_STATUS, linkStatus, 0);
-                if (linkStatus[0] == 0) {
-                    if (BuildVars.LOGS_ENABLED) {
-                        FileLog.e("InstantCamera failed link shader");
-                    }
-                    GLES20.glDeleteProgram(drawProgram);
-                    drawProgram = 0;
-                } else {
-                    positionHandle = GLES20.glGetAttribLocation(drawProgram, "aPosition");
-                    textureHandle = GLES20.glGetAttribLocation(drawProgram, "aTextureCoord");
-                    vertexMatrixHandle = GLES20.glGetUniformLocation(drawProgram, "uMVPMatrix");
-                    textureMatrixHandle = GLES20.glGetUniformLocation(drawProgram, "uSTMatrix");
+            drawProgram = 0;
+            enhanceTexelSizeHandle = -1;
+            enhanceStrengthHandle = -1;
+            if (RoundVideoQualityConfig.isShaderEnhancementEnabled()) {
+                String enhancedFragment = RoundVideoGlShader.createExternalCameraFragmentShader(
+                        SharedConfig.deviceIsLow()
+                );
+                drawProgram = buildShaderProgram(VERTEX_SHADER, enhancedFragment);
+                if (drawProgram == 0) {
+                    FileLog.e("InstantCamera enhanced preview shader failed; falling back to default");
                 }
+            }
+            if (drawProgram == 0) {
+                drawProgram = buildShaderProgram(VERTEX_SHADER, FRAGMENT_SCREEN_SHADER);
+            }
+            if (drawProgram != 0) {
+                positionHandle = GLES20.glGetAttribLocation(drawProgram, "aPosition");
+                textureHandle = GLES20.glGetAttribLocation(drawProgram, "aTextureCoord");
+                vertexMatrixHandle = GLES20.glGetUniformLocation(drawProgram, "uMVPMatrix");
+                textureMatrixHandle = GLES20.glGetUniformLocation(drawProgram, "uSTMatrix");
+                enhanceTexelSizeHandle = GLES20.glGetUniformLocation(drawProgram, RoundVideoGlShader.UNIFORM_TEXEL_SIZE);
+                enhanceStrengthHandle = GLES20.glGetUniformLocation(drawProgram, RoundVideoGlShader.UNIFORM_ENHANCE_STRENGTH);
             } else {
                 if (BuildVars.LOGS_ENABLED) {
                     FileLog.e("InstantCamera failed creating shader");
@@ -1785,6 +1824,10 @@ public class InstantCameraView extends InstantCameraViewBase implements Notifica
                 if (cameraTexture != null && cameraTexture[1] != Integer.MIN_VALUE) {
                     GLES20.glDeleteTextures(1, cameraTexture, 1);
                     cameraTexture[1] = Integer.MIN_VALUE;
+                }
+                if (drawProgram != 0) {
+                    GLES20.glDeleteProgram(drawProgram);
+                    drawProgram = 0;
                 }
             }
             if (eglSurface != null) {
@@ -1897,6 +1940,21 @@ public class InstantCameraView extends InstantCameraViewBase implements Notifica
 
             GLES20.glUniformMatrix4fv(textureMatrixHandle, 1, false, mSTMatrix, 0);
             GLES20.glUniformMatrix4fv(vertexMatrixHandle, 1, false, mMVPMatrix, 0);
+            if (enhanceTexelSizeHandle >= 0) {
+                Size activeSize = (previewSize != null && surfaceIndex >= 0 && surfaceIndex < previewSize.length)
+                        ? previewSize[surfaceIndex]
+                        : null;
+                int texW = activeSize != null ? activeSize.getWidth() : surfaceWidth;
+                int texH = activeSize != null ? activeSize.getHeight() : surfaceHeight;
+                GLES20.glUniform2f(
+                        enhanceTexelSizeHandle,
+                        RoundVideoGlShader.safeTexelStep(texW),
+                        RoundVideoGlShader.safeTexelStep(texH)
+                );
+            }
+            if (enhanceStrengthHandle >= 0) {
+                GLES20.glUniform1f(enhanceStrengthHandle, 1.0f);
+            }
 
             GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4);
 
@@ -2252,6 +2310,10 @@ public class InstantCameraView extends InstantCameraViewBase implements Notifica
         private int previewSizeHandle;
         private int texelSizeHandle;
         private int alphaHandle;
+        private int enhanceTexelSizeHandle = -1;
+        private int enhanceStrengthHandle = -1;
+        private int appliedEncoderProfile;
+        private int appliedEncoderLevel;
         private int zeroTimeStamps;
         private Integer lastCameraId = 0;
         private InstantCameraVideoEncoderOverlayHelper overlayHelper;
@@ -2387,6 +2449,9 @@ public class InstantCameraView extends InstantCameraViewBase implements Notifica
             started = true;
             int resolution = MessagesController.getInstance(currentAccount).roundVideoSize;
             int bitrate = MessagesController.getInstance(currentAccount).roundVideoBitrate * 1024;
+            if (RoundVideoQualityConfig.isEnabled()) {
+                bitrate = RoundVideoEncoderTuning.computeRecommendedBitrate(bitrate, resolution, FRAME_RATE);
+            }
             AndroidUtilities.runOnUIThread(() -> {
                 NotificationCenter.getGlobalInstance().postNotificationName(NotificationCenter.stopAllHeavyOperations, 512);
             });
@@ -2699,33 +2764,70 @@ public class InstantCameraView extends InstantCameraViewBase implements Notifica
             GLES20.glEnableVertexAttribArray(textureHandle);
             GLES20.glUniformMatrix4fv(vertexMatrixHandle, 1, false, mMVPMatrix, 0);
 
-            GLES20.glUniform2f(resolutionHandle, videoWidth, videoHeight);
+            if (resolutionHandle >= 0) {
+                GLES20.glUniform2f(resolutionHandle, videoWidth, videoHeight);
+            }
 
             if (oldCameraTexture[0] != 0 && oldTextureBuffer != null && !bothCameras) {
                 if (!blendEnabled) {
                     GLES20.glEnable(GLES20.GL_BLEND);
                     blendEnabled = true;
                 }
-                if (oldTexturePreviewSize != null) {
+                if (oldTexturePreviewSize != null && previewSizeHandle >= 0) {
                     GLES20.glUniform2f(previewSizeHandle, oldTexturePreviewSize.getWidth(), oldTexturePreviewSize.getHeight());
+                }
+                if (enhanceTexelSizeHandle >= 0) {
+                    int oldW = oldTexturePreviewSize != null ? oldTexturePreviewSize.getWidth() : videoWidth;
+                    int oldH = oldTexturePreviewSize != null ? oldTexturePreviewSize.getHeight() : videoHeight;
+                    GLES20.glUniform2f(
+                            enhanceTexelSizeHandle,
+                            RoundVideoGlShader.safeTexelStep(oldW),
+                            RoundVideoGlShader.safeTexelStep(oldH)
+                    );
+                }
+                if (enhanceStrengthHandle >= 0) {
+                    GLES20.glUniform1f(enhanceStrengthHandle, 1.0f);
                 }
                 GLES20.glVertexAttribPointer(textureHandle, 2, GLES20.GL_FLOAT, false, 8, oldTextureBuffer);
 
                 GLES20.glUniformMatrix4fv(textureMatrixHandle, 1, false, moldSTMatrix, 0);
-                GLES20.glUniform1f(alphaHandle, 1.0f);
+                if (alphaHandle >= 0) {
+                    GLES20.glUniform1f(alphaHandle, 1.0f);
+                }
                 GLES20.glBindTexture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, oldCameraTexture[0]);
                 GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4);
             }
 
-            if (previewSize != null) {
-                GLES20.glUniform2f(previewSizeHandle, previewSize[surfaceIndex].getWidth(), previewSize[surfaceIndex].getHeight());
-                GLES20.glUniform2f(texelSizeHandle, (float) 1f / previewSize[surfaceIndex].getWidth() / 2f, (float) 1f / previewSize[surfaceIndex].getHeight() / 2f);
+            Size activePreviewSize = (previewSize != null && surfaceIndex >= 0 && surfaceIndex < previewSize.length)
+                    ? previewSize[surfaceIndex]
+                    : null;
+            if (activePreviewSize != null) {
+                if (previewSizeHandle >= 0) {
+                    GLES20.glUniform2f(previewSizeHandle, activePreviewSize.getWidth(), activePreviewSize.getHeight());
+                }
+                if (texelSizeHandle >= 0) {
+                    GLES20.glUniform2f(texelSizeHandle, (float) 1f / activePreviewSize.getWidth() / 2f, (float) 1f / activePreviewSize.getHeight() / 2f);
+                }
+            }
+            if (enhanceTexelSizeHandle >= 0) {
+                int texW = activePreviewSize != null ? activePreviewSize.getWidth() : videoWidth;
+                int texH = activePreviewSize != null ? activePreviewSize.getHeight() : videoHeight;
+                GLES20.glUniform2f(
+                        enhanceTexelSizeHandle,
+                        RoundVideoGlShader.safeTexelStep(texW),
+                        RoundVideoGlShader.safeTexelStep(texH)
+                );
+            }
+            if (enhanceStrengthHandle >= 0) {
+                GLES20.glUniform1f(enhanceStrengthHandle, 1.0f);
             }
 
             final int tex = cameraTexture[surfaceIndex];
             if (tex != Integer.MIN_VALUE) {
                 GLES20.glUniformMatrix4fv(textureMatrixHandle, 1, false, mSTMatrix, 0);
-                GLES20.glUniform1f(alphaHandle, cameraTextureAlpha);
+                if (alphaHandle >= 0) {
+                    GLES20.glUniform1f(alphaHandle, cameraTextureAlpha);
+                }
                 GLES20.glBindTexture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, tex);
                 GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4);
             }
@@ -2936,6 +3038,7 @@ public class InstantCameraView extends InstantCameraViewBase implements Notifica
             eglDisplay = EGL14.EGL_NO_DISPLAY;
             eglContext = EGL14.EGL_NO_CONTEXT;
             eglConfig = null;
+            drawProgram = 0;
         }
 
         public static final int ENCODER_SEND_CANCEL = 0;
@@ -3154,6 +3257,11 @@ public class InstantCameraView extends InstantCameraViewBase implements Notifica
                     MediaController.getInstance().requestRecordAudioFocus(false);
                 });
             }
+            if (drawProgram != 0 && eglDisplay != EGL14.EGL_NO_DISPLAY && eglContext != EGL14.EGL_NO_CONTEXT
+                    && eglContext.equals(EGL14.eglGetCurrentContext())) {
+                GLES20.glDeleteProgram(drawProgram);
+                drawProgram = 0;
+            }
             EGL14.eglDestroySurface(eglDisplay, eglSurface);
             eglSurface = EGL14.EGL_NO_SURFACE;
             if (surface != null) {
@@ -3169,6 +3277,7 @@ public class InstantCameraView extends InstantCameraViewBase implements Notifica
             eglDisplay = EGL14.EGL_NO_DISPLAY;
             eglContext = EGL14.EGL_NO_CONTEXT;
             eglConfig = null;
+            drawProgram = 0;
             handler.exit();
             if (overlayHelper != null) {
                 overlayHelper.destroy();
@@ -3271,17 +3380,27 @@ public class InstantCameraView extends InstantCameraViewBase implements Notifica
                 audioEncoder.configure(audioFormat, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE);
                 audioEncoder.start();
 
-                videoEncoder = MediaCodec.createEncoderByType(VIDEO_MIME_TYPE);
                 firstEncode = true;
 
-                MediaFormat format = MediaFormat.createVideoFormat(VIDEO_MIME_TYPE, videoWidth, videoHeight);
-
-                format.setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface);
-                format.setInteger(MediaFormat.KEY_BIT_RATE, videoBitrate);
-                format.setInteger(MediaFormat.KEY_FRAME_RATE, FRAME_RATE);
-                format.setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, IFRAME_INTERVAL);
-
-                videoEncoder.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE);
+                RoundVideoEncoderTuning.ConfiguredCodec<MediaCodec> configuredVideo =
+                        RoundVideoEncoderTuning.createAndConfigureAvcEncoder(
+                                videoWidth,
+                                videoHeight,
+                                videoBitrate,
+                                FRAME_RATE,
+                                IFRAME_INTERVAL,
+                                RoundVideoQualityConfig.isEnabled(),
+                                false,
+                                FileLog::d
+                        );
+                videoEncoder = configuredVideo.codec;
+                appliedEncoderProfile = configuredVideo.attempt.profile;
+                appliedEncoderLevel = configuredVideo.attempt.level;
+                if (BuildVars.LOGS_ENABLED) {
+                    FileLog.d("InstantCamera video encoder configured: codec=" + videoEncoder.getName()
+                            + ", tier=" + configuredVideo.attempt.tier
+                            + ", format=" + configuredVideo.attempt.format);
+                }
                 surface = videoEncoder.createInputSurface();
                 videoEncoder.start();
 
@@ -3397,39 +3516,47 @@ public class InstantCameraView extends InstantCameraViewBase implements Notifica
             }
             overlayHelper = new InstantCameraVideoEncoderOverlayHelper(videoWidth, videoHeight);
 
-            String vertexShaderSource, fragmentShaderSource;
-            if (overlayHelper != null) {
-                vertexShaderSource = VERTEX_SHADER;
-                fragmentShaderSource = createFragmentShaderV2(previewSize[0]);
-            } else if (useCamera2) {
-                vertexShaderSource = AndroidUtilities.readRes(R.raw.instant_lanczos_vert);
-                fragmentShaderSource = AndroidUtilities.readRes(R.raw.instant_lanczos_frag_oes);
-            } else {
-                vertexShaderSource = VERTEX_SHADER;
-                fragmentShaderSource = createFragmentShader(previewSize[0]);
+            if (drawProgram != 0) {
+                GLES20.glDeleteProgram(drawProgram);
+                drawProgram = 0;
             }
-            int vertexShader = loadShader(GLES20.GL_VERTEX_SHADER, vertexShaderSource);
-            int fragmentShader = loadShader(GLES20.GL_FRAGMENT_SHADER, fragmentShaderSource);
-            if (vertexShader != 0 && fragmentShader != 0) {
-                drawProgram = GLES20.glCreateProgram();
-                GLES20.glAttachShader(drawProgram, vertexShader);
-                GLES20.glAttachShader(drawProgram, fragmentShader);
-                GLES20.glLinkProgram(drawProgram);
-                int[] linkStatus = new int[1];
-                GLES20.glGetProgramiv(drawProgram, GLES20.GL_LINK_STATUS, linkStatus, 0);
-                if (linkStatus[0] == 0) {
-                    GLES20.glDeleteProgram(drawProgram);
-                    drawProgram = 0;
-                } else {
-                    positionHandle = GLES20.glGetAttribLocation(drawProgram, "aPosition");
-                    textureHandle = GLES20.glGetAttribLocation(drawProgram, "aTextureCoord");
-                    previewSizeHandle = GLES20.glGetUniformLocation(drawProgram, "preview");
-                    resolutionHandle = GLES20.glGetUniformLocation(drawProgram, "resolution");
-                    alphaHandle = GLES20.glGetUniformLocation(drawProgram, "alpha");
-                    vertexMatrixHandle = GLES20.glGetUniformLocation(drawProgram, "uMVPMatrix");
-                    textureMatrixHandle = GLES20.glGetUniformLocation(drawProgram, "uSTMatrix");
-                    texelSizeHandle = GLES20.glGetUniformLocation(drawProgram, "texelSize");
+            enhanceTexelSizeHandle = -1;
+            enhanceStrengthHandle = -1;
+            if (RoundVideoQualityConfig.isShaderEnhancementEnabled()) {
+                String enhancedFragment = RoundVideoGlShader.createLegacyRecorderFragmentShader(
+                        overlayHelper == null,
+                        SharedConfig.deviceIsLow()
+                );
+                drawProgram = buildShaderProgram(VERTEX_SHADER, enhancedFragment);
+                if (drawProgram == 0) {
+                    FileLog.e("InstantCamera enhanced recorder shader failed; falling back to default");
                 }
+            }
+            if (drawProgram == 0) {
+                String vertexShaderSource, fragmentShaderSource;
+                if (overlayHelper != null) {
+                    vertexShaderSource = VERTEX_SHADER;
+                    fragmentShaderSource = createFragmentShaderV2(previewSize[0]);
+                } else if (useCamera2) {
+                    vertexShaderSource = AndroidUtilities.readRes(R.raw.instant_lanczos_vert);
+                    fragmentShaderSource = AndroidUtilities.readRes(R.raw.instant_lanczos_frag_oes);
+                } else {
+                    vertexShaderSource = VERTEX_SHADER;
+                    fragmentShaderSource = createFragmentShader(previewSize[0]);
+                }
+                drawProgram = buildShaderProgram(vertexShaderSource, fragmentShaderSource);
+            }
+            if (drawProgram != 0) {
+                positionHandle = GLES20.glGetAttribLocation(drawProgram, "aPosition");
+                textureHandle = GLES20.glGetAttribLocation(drawProgram, "aTextureCoord");
+                previewSizeHandle = GLES20.glGetUniformLocation(drawProgram, "preview");
+                resolutionHandle = GLES20.glGetUniformLocation(drawProgram, "resolution");
+                alphaHandle = GLES20.glGetUniformLocation(drawProgram, "alpha");
+                vertexMatrixHandle = GLES20.glGetUniformLocation(drawProgram, "uMVPMatrix");
+                textureMatrixHandle = GLES20.glGetUniformLocation(drawProgram, "uSTMatrix");
+                texelSizeHandle = GLES20.glGetUniformLocation(drawProgram, "texelSize");
+                enhanceTexelSizeHandle = GLES20.glGetUniformLocation(drawProgram, RoundVideoGlShader.UNIFORM_TEXEL_SIZE);
+                enhanceStrengthHandle = GLES20.glGetUniformLocation(drawProgram, RoundVideoGlShader.UNIFORM_ENHANCE_STRENGTH);
             }
         }
 
@@ -3552,6 +3679,12 @@ public class InstantCameraView extends InstantCameraViewBase implements Notifica
                             if (sps != null && pps != null) {
                                 newFormat.setByteBuffer("csd-0", sps);
                                 newFormat.setByteBuffer("csd-1", pps);
+                            }
+                            if (appliedEncoderProfile > 0) {
+                                newFormat.setInteger(MediaFormat.KEY_PROFILE, appliedEncoderProfile);
+                            }
+                            if (appliedEncoderLevel > 0 && Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                                newFormat.setInteger(MediaFormat.KEY_LEVEL, appliedEncoderLevel);
                             }
                             videoTrackIndex = mediaMuxer.addTrack(newFormat, false);
                         }

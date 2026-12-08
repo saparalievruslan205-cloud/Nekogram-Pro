@@ -31,10 +31,15 @@ import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.core.content.ContextCompat;
 
+import org.telegram.messenger.SharedConfig;
+
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Set;
+
+import tw.nekomimi.nekogram.roundvideo.RoundVideoCameraTuning;
+import tw.nekomimi.nekogram.roundvideo.RoundVideoQualityConfig;
 
 final class RoundVideoCameraController {
 
@@ -198,6 +203,8 @@ final class RoundVideoCameraController {
     private boolean frameRateFallbackAttempted;
     private boolean frameRatePolicyResolved;
     private boolean force30Fps;
+    private boolean ispTuningDisabledForSession;
+    private boolean lastRepeatingUsedIspTuning;
     private int encoderFrameRate;
     private CameraSelection frontSelection;
     private CameraSelection backSelection;
@@ -1300,6 +1307,8 @@ final class RoundVideoCameraController {
                     }
                     try {
                         warmCaptureSession = session;
+                        boolean warmIspRequested = !ispTuningDisabledForSession
+                                && RoundVideoQualityConfig.isEnabled();
                         warmRepeatingBuilder = createRepeatingRequestBuilder(
                                 warmCameraDevice,
                                 secondaryRecordingSurface,
@@ -1307,11 +1316,32 @@ final class RoundVideoCameraController {
                                 false,
                                 true
                         );
-                        session.setRepeatingRequest(
-                                warmRepeatingBuilder.build(),
-                                captureCallback,
-                                cameraHandler
-                        );
+                        try {
+                            session.setRepeatingRequest(
+                                    warmRepeatingBuilder.build(),
+                                    captureCallback,
+                                    cameraHandler
+                            );
+                        } catch (IllegalArgumentException e) {
+                            if (!warmIspRequested || ispTuningDisabledForSession) {
+                                throw e;
+                            }
+                            ispTuningDisabledForSession = true;
+                            diagnostics.log("standby ISP tuning rejected by HAL; retrying default request: "
+                                    + e);
+                            warmRepeatingBuilder = createRepeatingRequestBuilder(
+                                    warmCameraDevice,
+                                    secondaryRecordingSurface,
+                                    warmCameraSelection,
+                                    false,
+                                    false
+                            );
+                            session.setRepeatingRequest(
+                                    warmRepeatingBuilder.build(),
+                                    captureCallback,
+                                    cameraHandler
+                            );
+                        }
                         warmDualSessionConfigured = true;
                         diagnostics.log("standby capture session configured: id="
                                 + session.getDevice().getId()
@@ -1648,7 +1678,25 @@ final class RoundVideoCameraController {
                         + ", active=" + activeControls);
             }
         }
+        boolean appliedIspTuning = false;
+        if (!ispTuningDisabledForSession && RoundVideoQualityConfig.isEnabled()) {
+            int targetFps = selection.frameRate != null ? selection.frameRate.getValue() : 30;
+            RoundVideoCameraTuning.IspConfig ispConfig = RoundVideoCameraTuning.applyVideoIspTuning(
+                    builder,
+                    selection.characteristics,
+                    targetFps,
+                    SharedConfig.deviceIsLow()
+            );
+            appliedIspTuning = ispConfig != null;
+            if (appliedIspTuning && logConfiguration) {
+                diagnostics.log("capture ISP tuning applied: " + ispConfig
+                        + ", cameraId=" + selection.id
+                        + ", targetFps=" + targetFps
+                        + ", active=" + activeControls);
+            }
+        }
         if (activeControls) {
+            lastRepeatingUsedIspTuning = appliedIspTuning;
             applyZoom(builder);
             applyTorch(builder);
         } else {
@@ -1671,7 +1719,18 @@ final class RoundVideoCameraController {
         CaptureRequest.Builder builder = repeatingBuilder;
         if (session == null || builder == null) return;
         CaptureRequest request = builder.build();
-        session.setRepeatingRequest(request, captureCallback, cameraHandler);
+        try {
+            session.setRepeatingRequest(request, captureCallback, cameraHandler);
+        } catch (IllegalArgumentException e) {
+            if (!lastRepeatingUsedIspTuning || ispTuningDisabledForSession) {
+                throw e;
+            }
+            ispTuningDisabledForSession = true;
+            lastRepeatingUsedIspTuning = false;
+            diagnostics.log("capture ISP tuning rejected by HAL; retrying default request: " + e);
+            repeatingBuilder = createRepeatingRequestBuilder(false);
+            session.setRepeatingRequest(repeatingBuilder.build(), captureCallback, cameraHandler);
+        }
     }
 
     private final CameraCaptureSession.CaptureCallback captureCallback =
@@ -2406,6 +2465,9 @@ final class RoundVideoCameraController {
             @Nullable Range<Integer>[] ranges,
             int targetFps
     ) {
+        if (RoundVideoQualityConfig.isLowLightAdaptiveFpsEnabled()) {
+            return RoundVideoCameraTuning.selectLowLightFriendlyFpsRange(ranges, targetFps);
+        }
         if (ranges == null) return null;
         int minimumFps = targetFps > 30 ? targetFps / 2 : 1;
         Range<Integer> variable = null;

@@ -34,6 +34,7 @@ import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.ApplicationLoader;
 import org.telegram.messenger.FileLog;
 import org.telegram.messenger.MessagesController;
+import org.telegram.messenger.SharedConfig;
 import org.telegram.messenger.UserConfig;
 import org.telegram.messenger.Utilities;
 
@@ -46,6 +47,9 @@ import java.util.Arrays;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.List;
+
+import tw.nekomimi.nekogram.roundvideo.RoundVideoCameraTuning;
+import tw.nekomimi.nekogram.roundvideo.RoundVideoQualityConfig;
 
 @TargetApi(Build.VERSION_CODES.LOLLIPOP)
 public class Camera2Session {
@@ -490,6 +494,7 @@ public class Camera2Session {
     }
 
     private boolean nightMode;
+    private boolean ispTuningDisabled;
     public void setNightMode(boolean enable) {
         if (nightMode != enable) {
             nightMode = enable;
@@ -497,48 +502,87 @@ public class Camera2Session {
         }
     }
 
+    private boolean populateCaptureRequest(int template, boolean allowIspTuning) throws Exception {
+        captureRequestBuilder = cameraDevice.createCaptureRequest(template);
+
+        if (scanningBarcode) {
+            captureRequestBuilder.set(CaptureRequest.CONTROL_SCENE_MODE, CameraMetadata.CONTROL_SCENE_MODE_BARCODE);
+        } else if (nightMode) {
+            captureRequestBuilder.set(CaptureRequest.CONTROL_SCENE_MODE, isFront ? CameraMetadata.CONTROL_SCENE_MODE_NIGHT_PORTRAIT : CameraMetadata.CONTROL_SCENE_MODE_NIGHT);
+        }
+
+        captureRequestBuilder.set(CaptureRequest.FLASH_MODE, flashing ? (recordingVideo ? CaptureRequest.FLASH_MODE_TORCH : CaptureRequest.FLASH_MODE_SINGLE) : CaptureRequest.FLASH_MODE_OFF);
+
+        boolean appliedIspTuning = false;
+        if (recordingVideo) {
+            Range<Integer>[] availableRanges = RoundVideoCameraTuning.getAvailableFpsRanges(cameraCharacteristics);
+            Range<Integer> selectedFps = RoundVideoQualityConfig.isLowLightAdaptiveFpsEnabled()
+                    ? RoundVideoCameraTuning.selectLowLightFriendlyFpsRange(availableRanges, 30)
+                    : RoundVideoCameraTuning.selectStandardFpsRange(availableRanges, 30);
+            if (selectedFps != null) {
+                try {
+                    captureRequestBuilder.set(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, selectedFps);
+                } catch (IllegalArgumentException e) {
+                    FileLog.e("Camera2Session failed setting FPS range " + selectedFps, e);
+                }
+            }
+            captureRequestBuilder.set(CaptureRequest.CONTROL_CAPTURE_INTENT, CaptureRequest.CONTROL_CAPTURE_INTENT_VIDEO_RECORD);
+            if (allowIspTuning && !ispTuningDisabled && !scanningBarcode && !nightMode && RoundVideoQualityConfig.isEnabled()) {
+                appliedIspTuning = RoundVideoCameraTuning.applyVideoIspTuning(
+                        captureRequestBuilder,
+                        cameraCharacteristics,
+                        30,
+                        SharedConfig.deviceIsLow()
+                ) != null;
+            }
+        }
+
+        if (sensorSize != null && Math.abs(currentZoom - 1f) >= 0.01f) {
+            final int centerX = sensorSize.width() / 2;
+            final int centerY = sensorSize.height() / 2;
+            final int deltaX = (int) ((0.5f * sensorSize.width()) / currentZoom);
+            final int deltaY = (int) ((0.5f * sensorSize.height()) / currentZoom);
+            cropRegion.set(
+                    centerX - deltaX,
+                    centerY - deltaY,
+                    centerX + deltaX,
+                    centerY + deltaY
+            );
+            captureRequestBuilder.set(CaptureRequest.SCALER_CROP_REGION, cropRegion);
+        }
+
+        captureRequestBuilder.addTarget(surface);
+        return appliedIspTuning;
+    }
+
     private void updateCaptureRequest() {
         if (cameraDevice == null || surface == null || captureSession == null) return;
+        int template;
+        if (recordingVideo) {
+            template = CameraDevice.TEMPLATE_RECORD;
+        } else if (scanningBarcode) {
+            template = CameraDevice.TEMPLATE_STILL_CAPTURE;
+        } else {
+            template = CameraDevice.TEMPLATE_PREVIEW;
+        }
+        boolean appliedIspTuning = false;
         try {
-            int template;
-            if (recordingVideo) {
-                template = CameraDevice.TEMPLATE_RECORD;
-            } else if (scanningBarcode) {
-                template = CameraDevice.TEMPLATE_STILL_CAPTURE;
-            } else {
-                template = CameraDevice.TEMPLATE_PREVIEW;
-            }
-            captureRequestBuilder = cameraDevice.createCaptureRequest(template);
-
-            if (scanningBarcode) {
-                captureRequestBuilder.set(CaptureRequest.CONTROL_SCENE_MODE, CameraMetadata.CONTROL_SCENE_MODE_BARCODE);
-            } else if (nightMode) {
-                captureRequestBuilder.set(CaptureRequest.CONTROL_SCENE_MODE, isFront ? CameraMetadata.CONTROL_SCENE_MODE_NIGHT_PORTRAIT : CameraMetadata.CONTROL_SCENE_MODE_NIGHT);
-            }
-
-            captureRequestBuilder.set(CaptureRequest.FLASH_MODE, flashing ? (recordingVideo ? CaptureRequest.FLASH_MODE_TORCH : CaptureRequest.FLASH_MODE_SINGLE) : CaptureRequest.FLASH_MODE_OFF);
-
-            if (recordingVideo) {
-                captureRequestBuilder.set(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, new Range<Integer>(30, 60));
-                captureRequestBuilder.set(CaptureRequest.CONTROL_CAPTURE_INTENT, CaptureRequest.CONTROL_CAPTURE_INTENT_VIDEO_RECORD);
-            }
-
-            if (sensorSize != null && Math.abs(currentZoom - 1f) >= 0.01f) {
-                final int centerX = sensorSize.width() / 2;
-                final int centerY = sensorSize.height() / 2;
-                final int deltaX = (int) ((0.5f * sensorSize.width()) / currentZoom);
-                final int deltaY = (int) ((0.5f * sensorSize.height()) / currentZoom);
-                cropRegion.set(
-                        centerX - deltaX,
-                        centerY - deltaY,
-                        centerX + deltaX,
-                        centerY + deltaY
-                );
-                captureRequestBuilder.set(CaptureRequest.SCALER_CROP_REGION, cropRegion);
-            }
-
-            captureRequestBuilder.addTarget(surface);
+            appliedIspTuning = populateCaptureRequest(template, true);
             captureSession.setRepeatingRequest(captureRequestBuilder.build(), null, handler);
+        } catch (IllegalArgumentException e) {
+            if (appliedIspTuning && !ispTuningDisabled) {
+                ispTuningDisabled = true;
+                FileLog.e("Camera2Session ISP tuning rejected by HAL; retrying default request", e);
+                try {
+                    populateCaptureRequest(template, false);
+                    captureSession.setRepeatingRequest(captureRequestBuilder.build(), null, handler);
+                    return;
+                } catch (Exception fallbackError) {
+                    FileLog.e("Camera2Sessions setRepeatingRequest fallback error in updateCaptureRequest", fallbackError);
+                    return;
+                }
+            }
+            FileLog.e("Camera2Sessions setRepeatingRequest error in updateCaptureRequest", e);
         } catch (Exception e) {
             FileLog.e("Camera2Sessions setRepeatingRequest error in updateCaptureRequest", e);
         }

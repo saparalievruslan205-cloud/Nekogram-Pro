@@ -29,6 +29,8 @@ import org.telegram.messenger.FileLog;
 import java.util.ArrayList;
 import java.util.List;
 
+import tw.nekomimi.nekogram.roundvideo.RoundVideoQualityConfig;
+
 public class CameraSession {
 
     public CameraInfo cameraInfo;
@@ -280,11 +282,70 @@ public class CameraSession {
                     }
                     params.setFlashMode(currentFlashMode);
                     params.setZoom((int) (currentZoom * maxZoom));
+                    boolean changedAntibanding = false;
+                    boolean changedWhiteBalance = false;
+                    boolean changedVideoStab = false;
+                    String prevAntibanding = null;
+                    String prevWhiteBalance = null;
+                    boolean prevVideoStab = false;
+                    if (RoundVideoQualityConfig.isEnabled()) {
+                        try {
+                            List<String> supportedAntibanding = params.getSupportedAntibanding();
+                            if (supportedAntibanding != null && supportedAntibanding.contains(Camera.Parameters.ANTIBANDING_AUTO)) {
+                                prevAntibanding = params.getAntibanding();
+                                params.setAntibanding(Camera.Parameters.ANTIBANDING_AUTO);
+                                changedAntibanding = true;
+                            }
+                        } catch (Throwable ignore) {
+                        }
+                        try {
+                            List<String> supportedWhiteBalance = params.getSupportedWhiteBalance();
+                            if (supportedWhiteBalance != null && supportedWhiteBalance.contains(Camera.Parameters.WHITE_BALANCE_AUTO)) {
+                                prevWhiteBalance = params.getWhiteBalance();
+                                params.setWhiteBalance(Camera.Parameters.WHITE_BALANCE_AUTO);
+                                changedWhiteBalance = true;
+                            }
+                        } catch (Throwable ignore) {
+                        }
+                        try {
+                            if (params.isVideoStabilizationSupported()) {
+                                prevVideoStab = params.getVideoStabilization();
+                                params.setVideoStabilization(true);
+                                changedVideoStab = true;
+                            }
+                        } catch (Throwable ignore) {
+                        }
+                    }
                     try {
                         camera.setParameters(params);
                     } catch (Exception e) {
-                        throw new RuntimeException(e);
-                        //
+                        if (changedAntibanding || changedWhiteBalance || changedVideoStab) {
+                            try {
+                                if (changedAntibanding && prevAntibanding != null) {
+                                    params.setAntibanding(prevAntibanding);
+                                }
+                            } catch (Throwable ignore) {
+                            }
+                            try {
+                                if (changedWhiteBalance && prevWhiteBalance != null) {
+                                    params.setWhiteBalance(prevWhiteBalance);
+                                }
+                            } catch (Throwable ignore) {
+                            }
+                            try {
+                                if (changedVideoStab) {
+                                    params.setVideoStabilization(prevVideoStab);
+                                }
+                            } catch (Throwable ignore) {
+                            }
+                            try {
+                                camera.setParameters(params);
+                            } catch (Exception retryError) {
+                                throw new RuntimeException(retryError);
+                            }
+                        } else {
+                            throw new RuntimeException(e);
+                        }
                     }
 
                     if (params.getMaxNumMeteringAreas() > 0) {

@@ -7,14 +7,20 @@ import android.opengl.GLES11Ext;
 import android.util.Size;
 
 import androidx.annotation.NonNull;
+import androidx.annotation.Nullable;
 
 import org.telegram.messenger.AndroidUtilities;
+import org.telegram.messenger.FileLog;
 import org.telegram.messenger.R;
+import org.telegram.messenger.SharedConfig;
 import org.telegram.ui.Components.RLottieNative;
 
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.FloatBuffer;
+
+import tw.nekomimi.nekogram.roundvideo.RoundVideoGlShader;
+import tw.nekomimi.nekogram.roundvideo.RoundVideoQualityConfig;
 
 final class RoundVideoOverlayRenderer {
 
@@ -282,19 +288,46 @@ final class RoundVideoOverlayRenderer {
             int sourceCropSize,
             boolean compositionEnabled
     ) {
+        this(outputSize, inputSize, sourceCropSize, compositionEnabled, null);
+    }
+
+    RoundVideoOverlayRenderer(
+            int outputSize,
+            @NonNull Size inputSize,
+            int sourceCropSize,
+            boolean compositionEnabled,
+            @Nullable RoundVideoDiagnostics diagnostics
+    ) {
         this.outputSize = outputSize;
         switchNewBlurSize = Math.max(1, outputSize / 2);
         this.inputSize = inputSize;
         this.sourceCropSize = sourceCropSize;
         this.compositionEnabled = compositionEnabled;
         explicitTextureLod = supportsExplicitTextureLod();
-        cameraProgram = new CameraProgram(CAMERA_FRAGMENT_SHADER);
+        boolean enhanceRequested = RoundVideoQualityConfig.isShaderEnhancementEnabled();
+        boolean lightweightShader = enhanceRequested && SharedConfig.deviceIsLow();
+        cameraProgram = createCameraProgramWithFallback(
+                enhanceRequested,
+                lightweightShader,
+                diagnostics
+        );
         copyProgram = new Program(
                 TEXTURE_VERTEX_SHADER,
                 COPY_FRAGMENT_SHADER
         );
         temporalProgram = compositionEnabled ? new TemporalProgram() : null;
-        mixProgram = compositionEnabled ? new MixProgram() : null;
+        mixProgram = compositionEnabled
+                ? createMixProgramWithFallback(
+                        cameraProgram.enhanced,
+                        lightweightShader,
+                        diagnostics
+                )
+                : null;
+        if (diagnostics != null) {
+            diagnostics.log("overlay camera shader: enhanced=" + cameraProgram.enhanced
+                    + ", mixEnhanced=" + (mixProgram != null && mixProgram.enhanced)
+                    + ", lightweight=" + lightweightShader);
+        }
         transitionProgram = new TransitionProgram(
                 compositionEnabled,
                 explicitTextureLod
@@ -810,6 +843,16 @@ final class RoundVideoOverlayRenderer {
                 selectedTextureBuffer
         );
         GLES20.glUniformMatrix4fv(program.textureMatrixHandle, 1, false, textureMatrix, 0);
+        if (program.texelSizeHandle >= 0) {
+            GLES20.glUniform2f(
+                    program.texelSizeHandle,
+                    RoundVideoGlShader.safeTexelStep(inputSize.getWidth()),
+                    RoundVideoGlShader.safeTexelStep(inputSize.getHeight())
+            );
+        }
+        if (program.enhanceStrengthHandle >= 0) {
+            GLES20.glUniform1f(program.enhanceStrengthHandle, 1.0f);
+        }
     }
 
     private void bindProgram(Program program, int textureOffset, int vertexOffset) {
@@ -1304,12 +1347,78 @@ final class RoundVideoOverlayRenderer {
         }
     }
 
+    @NonNull
+    private static CameraProgram createCameraProgramWithFallback(
+            boolean enhanceRequested,
+            boolean lightweight,
+            @Nullable RoundVideoDiagnostics diagnostics
+    ) {
+        if (enhanceRequested) {
+            try {
+                return new CameraProgram(
+                        RoundVideoGlShader.createExternalCameraFragmentShader(lightweight),
+                        true
+                );
+            } catch (RuntimeException e) {
+                logShaderFallback("enhanced camera shader failed; falling back to default", e, diagnostics);
+            }
+        }
+        return new CameraProgram(CAMERA_FRAGMENT_SHADER, false);
+    }
+
+    @NonNull
+    private static MixProgram createMixProgramWithFallback(
+            boolean enhanceRequested,
+            boolean lightweight,
+            @Nullable RoundVideoDiagnostics diagnostics
+    ) {
+        if (enhanceRequested) {
+            try {
+                return new MixProgram(
+                        RoundVideoGlShader.createExternalMixFragmentShader(lightweight),
+                        true
+                );
+            } catch (RuntimeException e) {
+                logShaderFallback("enhanced mix shader failed; falling back to default", e, diagnostics);
+            }
+        }
+        return new MixProgram(MIX_FRAGMENT_SHADER, false);
+    }
+
+    private static void logShaderFallback(
+            @NonNull String message,
+            @NonNull Throwable error,
+            @Nullable RoundVideoDiagnostics diagnostics
+    ) {
+        if (diagnostics != null) {
+            diagnostics.error(message, error);
+        } else {
+            FileLog.e("RoundVideoOverlayRenderer: " + message, error);
+        }
+    }
+
     private static class CameraProgram extends Program {
         final int textureMatrixHandle;
+        final int texelSizeHandle;
+        final int enhanceStrengthHandle;
+        final boolean enhanced;
 
         CameraProgram(String fragmentShaderSource) {
+            this(fragmentShaderSource, false);
+        }
+
+        CameraProgram(String fragmentShaderSource, boolean enhanced) {
             super(CAMERA_VERTEX_SHADER, fragmentShaderSource);
+            this.enhanced = enhanced;
             textureMatrixHandle = GLES20.glGetUniformLocation(program, "uTextureMatrix");
+            texelSizeHandle = GLES20.glGetUniformLocation(
+                    program,
+                    RoundVideoGlShader.UNIFORM_TEXEL_SIZE
+            );
+            enhanceStrengthHandle = GLES20.glGetUniformLocation(
+                    program,
+                    RoundVideoGlShader.UNIFORM_ENHANCE_STRENGTH
+            );
         }
     }
 
@@ -1334,8 +1443,8 @@ final class RoundVideoOverlayRenderer {
         final int blurredTextureHandle;
         final int maskTextureHandle;
 
-        MixProgram() {
-            super(MIX_FRAGMENT_SHADER);
+        MixProgram(String fragmentShaderSource, boolean enhanced) {
+            super(fragmentShaderSource, enhanced);
             blurredTextureHandle = GLES20.glGetUniformLocation(program, "bTexture");
             maskTextureHandle = GLES20.glGetUniformLocation(program, "mTexture");
             GLES20.glUseProgram(program);
@@ -1394,9 +1503,22 @@ final class RoundVideoOverlayRenderer {
         final int textureHandle;
 
         Program(@NonNull String vertexShaderSource, @NonNull String fragmentShaderSource) {
-            vertexShader = createShader(GLES20.GL_VERTEX_SHADER, vertexShaderSource);
-            fragmentShader = createShader(GLES20.GL_FRAGMENT_SHADER, fragmentShaderSource);
-            program = createProgram(vertexShader, fragmentShader);
+            int createdVertex = 0;
+            int createdFragment = 0;
+            int createdProgram = 0;
+            try {
+                createdVertex = createShader(GLES20.GL_VERTEX_SHADER, vertexShaderSource);
+                createdFragment = createShader(GLES20.GL_FRAGMENT_SHADER, fragmentShaderSource);
+                createdProgram = createProgram(createdVertex, createdFragment);
+            } catch (RuntimeException e) {
+                if (createdProgram != 0) GLES20.glDeleteProgram(createdProgram);
+                if (createdVertex != 0) GLES20.glDeleteShader(createdVertex);
+                if (createdFragment != 0) GLES20.glDeleteShader(createdFragment);
+                throw e;
+            }
+            vertexShader = createdVertex;
+            fragmentShader = createdFragment;
+            program = createdProgram;
             positionHandle = 0;
             textureCoordinateHandle = 1;
             textureHandle = GLES20.glGetUniformLocation(program, "sTexture");

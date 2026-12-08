@@ -13,6 +13,9 @@ import android.os.SystemClock;
 import android.view.Surface;
 
 import androidx.annotation.NonNull;
+import androidx.annotation.Nullable;
+
+import org.telegram.messenger.FileLog;
 
 import java.io.IOException;
 import java.nio.ByteBuffer;
@@ -21,6 +24,8 @@ import java.util.concurrent.atomic.AtomicBoolean;
 
 import tw.nekomimi.nekogram.NekoConfig;
 import tw.nekomimi.nekogram.helpers.VoiceEnhancementsHelper;
+import tw.nekomimi.nekogram.roundvideo.RoundVideoEncoderTuning;
+import tw.nekomimi.nekogram.roundvideo.RoundVideoQualityConfig;
 
 final class RoundVideoCodecRecorder implements RoundVideoGlProcessor.FrameTimingListener {
     interface ErrorListener {
@@ -280,21 +285,59 @@ final class RoundVideoCodecRecorder implements RoundVideoGlProcessor.FrameTiming
     }
 
     /**
-     * Returns the AVC encoder configuration used for recording. Trimming re-encodes with the same
-     * configuration so the re-encoded frames share the recorded SPS/PPS.
+     * Returns the base AVC encoder configuration used for recording. Both recording and trimming
+     * go through {@link #createAndConfigureVideoEncoder} so re-encoded frames share SPS/PPS.
      */
     @NonNull
     static MediaFormat createVideoEncoderFormat(int outputSize, int videoBitrate, int videoFrameRate) {
-        MediaFormat format = MediaFormat.createVideoFormat(
-                MediaFormat.MIMETYPE_VIDEO_AVC,
+        int effectiveBitrate = RoundVideoQualityConfig.isEnabled()
+                ? RoundVideoEncoderTuning.computeRecommendedBitrate(
+                        videoBitrate,
+                        outputSize,
+                        videoFrameRate
+                )
+                : videoBitrate;
+        return RoundVideoEncoderTuning.createBaseAvcFormat(
                 outputSize,
-                outputSize
+                outputSize,
+                effectiveBitrate,
+                videoFrameRate,
+                1
         );
-        format.setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface);
-        format.setInteger(MediaFormat.KEY_BIT_RATE, videoBitrate);
-        format.setInteger(MediaFormat.KEY_FRAME_RATE, videoFrameRate);
-        format.setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 1);
-        return format;
+    }
+
+    /**
+     * Creates and configures the AVC encoder with H.264 High/Main profile + Rec.709 color metadata
+     * and tiered fallback down to the stock baseline format. Shared by {@link RoundVideoTranscoder}
+     * so trimmed segments preserve matching SPS/PPS.
+     */
+    @NonNull
+    static RoundVideoEncoderTuning.ConfiguredCodec<MediaCodec> createAndConfigureVideoEncoder(
+            int outputSize,
+            int videoBitrate,
+            int videoFrameRate,
+            boolean validateSizeAndRate,
+            @Nullable RoundVideoDiagnostics diagnostics
+    ) throws IOException {
+        RoundVideoEncoderTuning.DiagnosticLogger logger = diagnostics != null
+                ? diagnostics::log
+                : FileLog::d;
+        RoundVideoEncoderTuning.ConfiguredCodec<MediaCodec> configured =
+                RoundVideoEncoderTuning.createAndConfigureAvcEncoder(
+                        outputSize,
+                        outputSize,
+                        videoBitrate,
+                        videoFrameRate,
+                        1,
+                        RoundVideoQualityConfig.isEnabled(),
+                        validateSizeAndRate,
+                        logger
+                );
+        logger.log("video encoder configured: codec=" + configured.codec.getName()
+                + ", tier=" + configured.attempt.tier
+                + ", requestedBitrate=" + videoBitrate
+                + ", format=" + configured.attempt.format);
+        return configured;
     }
 
     /** Returns the size of SPS/PPS an encoder prepends to sync frames, or zero. */
@@ -309,23 +352,15 @@ final class RoundVideoCodecRecorder implements RoundVideoGlProcessor.FrameTiming
     }
 
     private void createVideoEncoder() throws IOException {
-        MediaFormat format = createVideoEncoderFormat(outputSize, videoBitrate, videoFrameRate);
-        videoCodec = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_VIDEO_AVC);
-        MediaCodecInfo.VideoCapabilities capabilities = videoCodec.getCodecInfo()
-                .getCapabilitiesForType(MediaFormat.MIMETYPE_VIDEO_AVC)
-                .getVideoCapabilities();
-        if (!capabilities.isSizeSupported(outputSize, outputSize)
-                || !capabilities.areSizeAndRateSupported(
-                outputSize,
-                outputSize,
-                videoFrameRate
-        )) {
-            throw new IOException("Video encoder does not support "
-                    + outputSize + "x" + outputSize + " at " + videoFrameRate + " fps");
-        }
-        diagnostics.log("video encoder configure: codec=" + videoCodec.getName()
-                + ", format=" + format);
-        videoCodec.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE);
+        RoundVideoEncoderTuning.ConfiguredCodec<MediaCodec> configured =
+                createAndConfigureVideoEncoder(
+                        outputSize,
+                        videoBitrate,
+                        videoFrameRate,
+                        true,
+                        diagnostics
+                );
+        videoCodec = configured.codec;
         videoInputSurface = videoCodec.createInputSurface();
     }
 
