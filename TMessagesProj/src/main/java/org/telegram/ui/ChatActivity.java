@@ -353,7 +353,13 @@ import org.telegram.utils.glass.GlassEngine;
 import org.telegram.utils.glass.positions.GlassPositionsArray;
 import org.telegram.utils.glass.positions.GlassPositionsMerger;
 
+import java.lang.ref.WeakReference;
+
 import tw.nekomimi.nekogram.BackButtonMenuRecent;
+import tw.nekomimi.nekogram.bookmarks.LocalBookmarkEntry;
+import tw.nekomimi.nekogram.bookmarks.LocalBookmarksBar;
+import tw.nekomimi.nekogram.bookmarks.LocalBookmarksManager;
+import tw.nekomimi.nekogram.bookmarks.LocalBookmarksSheet;
 import tw.nekomimi.nekogram.forward.ForwardContext;
 import tw.nekomimi.nekogram.forward.ForwardDrawable;
 import tw.nekomimi.nekogram.forward.ForwardItem;
@@ -364,6 +370,12 @@ import tw.nekomimi.nekogram.helpers.MessageHelper;
 import tw.nekomimi.nekogram.helpers.QrHelper;
 import tw.nekomimi.nekogram.helpers.SelectionMediaGestureController;
 import tw.nekomimi.nekogram.helpers.EmojiHelper;
+import tw.nekomimi.nekogram.search.CombinedChatSearchAdapter;
+import tw.nekomimi.nekogram.search.CombinedChatSearchBar;
+import tw.nekomimi.nekogram.search.CombinedChatSearchEngine;
+import tw.nekomimi.nekogram.search.CombinedChatSearchFilter;
+import tw.nekomimi.nekogram.search.CombinedChatSearchQuery;
+import tw.nekomimi.nekogram.search.CombinedChatSearchSheet;
 import tw.nekomimi.nekogram.streaming.MediaStreamingProvider;
 import tw.nekomimi.nekogram.tlv.TlViewer;
 import tw.nekomimi.nekogram.translator.Translator;
@@ -495,6 +507,10 @@ public class ChatActivity extends BaseFragment implements
     private ActionBarMenuItem topicsPanelItem;
     private TopicsSidePanel topicsPanel;
     private ActionBarMenuItem.Item translateItem;
+    private ActionBarMenuItem.Item localBookmarksHeaderItem;
+    private LocalBookmarksBar localBookmarksBar;
+    private boolean localBookmarksBarDismissed;
+    private WeakReference<LocalBookmarksSheet> activeLocalBookmarksSheetRef;
     private ActionBarMenuItem searchIconItem;
     private ActionBarMenu.LazyItem audioCallIconItem;
     private boolean searchItemVisible;
@@ -712,6 +728,13 @@ public class ChatActivity extends BaseFragment implements
     private int hashtagSearchSelectedIndex;
     private int searchLastCount;
     private int searchLastIndex;
+    private boolean searchLastEndReached = true;
+    private CombinedChatSearchQuery combinedSearchQuery = CombinedChatSearchQuery.EMPTY;
+    private CombinedChatSearchEngine combinedSearchEngine;
+    private CombinedChatSearchAdapter combinedSearchAdapter;
+    private CombinedChatSearchBar combinedSearchBar;
+    private WeakReference<CombinedChatSearchSheet> activeCombinedSearchSheetRef;
+    private String pendingSearchTextBeforeAuthorPick;
     private UndoView undoView;
     private UndoView topUndoView;
     private Bulletin pinBulletin;
@@ -1357,6 +1380,7 @@ public class ChatActivity extends BaseFragment implements
     public final static int OPTION_WELCOME_REVERT = 116;
     public final static int OPTION_SEND_MONEY = 117;
     public final static int OPTION_STOP_LIVE_LOCATION = 118;
+    public final static int OPTION_LOCAL_BOOKMARK = 119;
 
     private final static int[] allowedNotificationsDuringChatListAnimations = new int[]{
             NotificationCenter.messagesRead,
@@ -1759,6 +1783,7 @@ public class ChatActivity extends BaseFragment implements
     private final static int show_pinned = 90;
     private final static int delete_history = 91;
     private final static int recent_actions = 92;
+    private final static int local_bookmarks = 95;
 
     private final static int bot_help = 30;
     private final static int bot_settings = 31;
@@ -3734,6 +3759,21 @@ public class ChatActivity extends BaseFragment implements
             AndroidUtilities.removeFromParent(starReactionsOverlay);
             starReactionsOverlay = null;
         }
+        dismissActiveProSheets();
+        if (localBookmarksBar != null) {
+            localBookmarksBar.release();
+            localBookmarksBar = null;
+        }
+        if (combinedSearchBar != null) {
+            combinedSearchBar.release();
+            combinedSearchBar = null;
+        }
+        if (combinedSearchEngine != null) {
+            combinedSearchEngine.destroy();
+            combinedSearchEngine = null;
+        }
+        combinedSearchAdapter = null;
+        pendingSearchTextBeforeAuthorPick = null;
     }
 
     private static class ChatActivityTextSelectionHelper extends TextSelectionHelper.ChatListTextSelectionHelper {
@@ -4323,6 +4363,8 @@ public class ChatActivity extends BaseFragment implements
                     SharedPreferences preferences = MessagesController.getNotificationsSettings(currentAccount);
                     preferences.edit().putInt("pin_" + dialog_id, 0).commit();
                     updatePinnedMessageView(true);
+                } else if (id == local_bookmarks) {
+                    openLocalBookmarksSheet();
                 } else if (id == recent_actions) {
                     presentFragment(new ChannelAdminLogActivity(currentChat));
                 } else if (id == topic_close) {
@@ -4605,6 +4647,7 @@ public class ChatActivity extends BaseFragment implements
             headerItem.setSubMenuDelegate(new ActionBarMenuItem.ActionBarSubMenuItemDelegate() {
                 @Override
                 public void onShowSubMenu() {
+                    updateLocalBookmarksMenuItem();
                     updateScrimSourceBitmap();
                 }
 
@@ -4732,6 +4775,9 @@ public class ChatActivity extends BaseFragment implements
             }
             if (allowShowPinned && !ChatObject.isMonoForum(currentChat)) {
                 headerItem.lazilyAddSubItem(show_pinned, R.drawable.msg_pin, LocaleController.getString(R.string.PinnedMessage));
+            }
+            if (canUseLocalBookmarks()) {
+                localBookmarksHeaderItem = headerItem.lazilyAddSubItem(local_bookmarks, R.drawable.msg_fave, formatLocalBookmarksMenuTitle());
             }
             if (ChatObject.isBoostSupported(currentChat) && (getUserConfig().isPremium() || ChatObject.isBoosted(chatInfo) || ChatObject.hasAdminRights(currentChat))) {
                 RLottieDrawable drawable = new RLottieDrawable(R.raw.boosts, dp(24), dp(24));
@@ -8024,6 +8070,11 @@ public class ChatActivity extends BaseFragment implements
                 } else if (obj instanceof MessageObject) {
                     openMessageInOriginalDialog((MessageObject) obj);
                 }
+            } else if (isCombinedClientSearchActive()) {
+                if (combinedSearchAdapter != null && combinedSearchAdapter.getItem(position) != null) {
+                    combinedSearchEngine.jumpToIndex(position);
+                    showMessagesSearchListView(false);
+                }
             } else if (searchingReaction != null) {
                 if (position < 0 || position >= getMediaDataController().searchResultMessages.size())
                     return;
@@ -8055,13 +8106,18 @@ public class ChatActivity extends BaseFragment implements
                 }
                 int lastVisibleItem = messagesSearchLayoutManager.findLastVisibleItemPosition();
                 int visibleItemCount = lastVisibleItem == RecyclerView.NO_POSITION ? 0 : lastVisibleItem;
-                if (visibleItemCount > 0 && lastVisibleItem > messagesSearchAdapter.loadedCount - 5) {
+                int loadedItems = isCombinedClientSearchActive() && combinedSearchAdapter != null
+                        ? combinedSearchAdapter.getLoadedCount()
+                        : messagesSearchAdapter.loadedCount;
+                if (visibleItemCount > 0 && lastVisibleItem > loadedItems - 5) {
                     if (chatMode == MODE_SEARCH) {
                         if (!loading && !endReached[0]) {
                             loading = true;
                             waitingForLoad.add(lastLoadIndex);
                             HashtagSearchController.getInstance(currentAccount).searchHashtag(searchingHashtag, classGuid, searchType, lastLoadIndex++);
                         }
+                    } else if (isCombinedClientSearchActive()) {
+                        combinedSearchEngine.loadMoreForList();
                     } else {
                         getMediaDataController().loadMoreSearchMessages(true);
                     }
@@ -9088,6 +9144,7 @@ public class ChatActivity extends BaseFragment implements
         updateSecretStatus();
         updateTopPanel(false);
         updatePinnedMessageView(false);
+        updateLocalBookmarksBar(false);
         updateInfoTopView(false);
 
         chatScrollHelper = new RecyclerAnimationScrollHelper(chatListView, chatLayoutManager) {
@@ -9365,7 +9422,13 @@ public class ChatActivity extends BaseFragment implements
                     updateSearchUpDownButtonVisibility(true);
                     updatePagedownButtonVisibility(true);
                     searchingQuery = searchItem.getSearchField().getText().toString();
-                    getMediaDataController().searchMessagesInChat(searchingQuery, dialog_id, mergeDialogId, classGuid, 0, threadMessageId, false, searchingUserMessages, searchingChatMessages, !TextUtils.isEmpty(searchingQuery) || searchingReaction != null, searchingReaction, searchingType);
+                    combinedSearchQuery = combinedSearchQuery.withRawText(searchingQuery);
+                    if (combinedSearchQuery.requiresClientFiltering()) {
+                        searchingFiltered = false;
+                        executeCurrentChatSearch(!TextUtils.isEmpty(searchingQuery) || searchingReaction != null);
+                    } else {
+                        getMediaDataController().searchMessagesInChat(searchingQuery, dialog_id, mergeDialogId, classGuid, 0, threadMessageId, false, searchingUserMessages, searchingChatMessages, !TextUtils.isEmpty(searchingQuery) || searchingReaction != null, searchingReaction, searchingType);
+                    }
                     AndroidUtilities.hideKeyboard(searchItem.getSearchField());
                     return true;
                 }
@@ -9672,8 +9735,13 @@ public class ChatActivity extends BaseFragment implements
     public void hitSearch() {
         searchWas = true;
         updateSearchButtons(0, 0, -1);
-        getMediaDataController().searchMessagesInChat(searchingQuery, dialog_id, mergeDialogId, classGuid, 0, threadMessageId, searchingUserMessages, searchingChatMessages, searchingReaction, searchingType);
-        searchItemVisible = searching = !TextUtils.isEmpty(searchingQuery) || searchingReaction != null;
+        combinedSearchQuery = combinedSearchQuery.withRawText(searchingQuery);
+        if (combinedSearchQuery.requiresClientFiltering() && searchingHashtag == null) {
+            executeCurrentChatSearch(true);
+        } else {
+            getMediaDataController().searchMessagesInChat(searchingQuery, dialog_id, mergeDialogId, classGuid, 0, threadMessageId, searchingUserMessages, searchingChatMessages, searchingReaction, searchingType);
+        }
+        searchItemVisible = searching = !TextUtils.isEmpty(searchingQuery) || searchingReaction != null || combinedSearchQuery.hasAnyActiveFilter();
         updateBottomOverlay();
         updateSearchUpDownButtonVisibility(true);
     }
@@ -11428,17 +11496,6 @@ public class ChatActivity extends BaseFragment implements
         tagSelector.setTranslationY(contentPanTranslation + (actionBarSearchTags != null ? actionBarSearchTags.getCurrentHeight() : 0));
     }
 
-    private ArrayList<Pair<String, TLRPC.MessagesFilter>> searchFilters = new ArrayList<>() {{
-        add(Pair.create(LocaleController.getString(R.string.FilterAllChatsShort), null));
-        add(Pair.create(LocaleController.getString(R.string.SharedMediaTab2), new TLRPC.TL_inputMessagesFilterPhotoVideo()));
-        add(Pair.create(LocaleController.getString(R.string.SharedVoiceTab2), new TLRPC.TL_inputMessagesFilterVoice()));
-        add(Pair.create(LocaleController.getString(R.string.SharedFilesTab2), new TLRPC.TL_inputMessagesFilterDocument()));
-        add(Pair.create(LocaleController.getString(R.string.SharedMusicTab2), new TLRPC.TL_inputMessagesFilterMusic()));
-        add(Pair.create(LocaleController.getString(R.string.SharedGIFsTab2), new TLRPC.TL_inputMessagesFilterGif()));
-        add(Pair.create(LocaleController.getString(R.string.ChatLocation), new TLRPC.TL_inputMessagesFilterGeo()));
-        add(Pair.create(LocaleController.getString(R.string.Mention), new TLRPC.TL_inputMessagesFilterMyMentions()));
-    }};
-
     private void createSearchContainer() {
         if (searchContainer != null || getContext() == null) {
             return;
@@ -11529,6 +11586,8 @@ public class ChatActivity extends BaseFragment implements
                 searchingForUser = true;
                 searchingUserMessages = null;
                 searchingChatMessages = null;
+                combinedSearchQuery = combinedSearchQuery.withFromPeer(0L, "");
+                updateCombinedSearchUi(true);
                 searchItem.setSearchFieldHint(LocaleController.getString(R.string.SearchMembers));
                 searchItem.setSearchFieldCaption(LocaleController.getString(R.string.SearchFrom));
                 AndroidUtilities.showKeyboard(searchItem.getSearchField());
@@ -11560,38 +11619,38 @@ public class ChatActivity extends BaseFragment implements
             });
             searchCalendarButton.setContentDescription(LocaleController.getString(R.string.JumpToDate));
 
-            searchFilterButton = new ImageView(getContext());
+            final Paint filterBadgeBgPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+            final Paint filterBadgeTextPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+            filterBadgeTextPaint.setTypeface(AndroidUtilities.bold());
+            filterBadgeTextPaint.setTextSize(dp(10));
+            filterBadgeTextPaint.setTextAlign(Paint.Align.CENTER);
+
+            searchFilterButton = new ImageView(getContext()) {
+                @Override
+                protected void onDraw(Canvas canvas) {
+                    super.onDraw(canvas);
+                    int activeCount = combinedSearchQuery != null ? combinedSearchQuery.getActiveFilterCount() : 0;
+                    if (activeCount <= 0) {
+                        return;
+                    }
+                    float cx = getWidth() - dp(11);
+                    float cy = dp(11);
+                    float r = dp(7.5f);
+                    filterBadgeBgPaint.setColor(getThemedColor(Theme.key_featuredStickers_addButton));
+                    canvas.drawCircle(cx, cy, r, filterBadgeBgPaint);
+                    filterBadgeTextPaint.setColor(getThemedColor(Theme.key_featuredStickers_buttonText));
+                    Paint.FontMetrics fm = filterBadgeTextPaint.getFontMetrics();
+                    float textY = cy - (fm.ascent + fm.descent) / 2f;
+                    canvas.drawText(String.valueOf(activeCount), cx, textY, filterBadgeTextPaint);
+                }
+            };
             searchFilterButton.setScaleType(ImageView.ScaleType.CENTER);
             searchFilterButton.setImageResource(R.drawable.ic_filter_list);
-            searchFilterButton.setColorFilter(new PorterDuffColorFilter(getThemedColor(Theme.key_chat_searchPanelIcons), PorterDuff.Mode.MULTIPLY));
+            searchFilterButton.setContentDescription(LocaleController.getString(R.string.ProSearchFiltersButton));
             searchFilterButton.setBackground(Theme.createSelectorDrawable(getThemedColor(Theme.key_actionBarActionModeDefaultSelector), 1));
+            updateSearchFilterButtonAppearance();
             searchContainer.addView(searchFilterButton, LayoutHelper.createFrame(44, 44, Gravity.LEFT | Gravity.TOP, searchUserButton != null ? (96 - 2.66f) : 48, 0, 0, 0));
-            searchFilterButton.setOnClickListener(view -> {
-                if (getParentActivity() == null) {
-                    return;
-                }
-
-                var filterPopup = ItemOptions.makeOptions(contentView, themeDelegate, searchFilterButton);
-                filterPopup.setDimAlpha(0);
-                for (var filter : searchFilters) {
-                    filterPopup.add(0, filter.first, () -> {
-                        if (searchingType == filter.second) {
-                            return;
-                        }
-                        searchingType = filter.second;
-                        getMediaDataController().clearFoundMessageObjects();
-                        updateSearchButtons(0, 0, -1);
-                        updateSearchUpDownButtonVisibility(true);
-                        updatePagedownButtonVisibility(true);
-                        searchingQuery = searchItem.getSearchField().getText().toString();
-                        getMediaDataController().searchMessagesInChat(searchingQuery, dialog_id, mergeDialogId, classGuid, 0, threadMessageId, searchingUserMessages, searchingChatMessages, searchingReaction, searchingType);
-                    });
-                    if (searchingType == filter.second) {
-                        filterPopup.putCheck();
-                    }
-                }
-                filterPopup.show();
-            });
+            searchFilterButton.setOnClickListener(view -> openCombinedSearchSheet());
         }
     }
 
@@ -12282,6 +12341,7 @@ public class ChatActivity extends BaseFragment implements
         if (name == null) {
             return;
         }
+        String fullName = name;
         if (name.length() > 10) {
             name = name.substring(0, 10);
         }
@@ -12292,8 +12352,26 @@ public class ChatActivity extends BaseFragment implements
         searchItem.setSearchFieldCaption(spannable);
         mentionContainer.getAdapter().searchUsernameOrHashtag(null, 0, null, false, true);
         searchItem.setSearchFieldHint(null);
-        searchItem.clearSearchText();
-        getMediaDataController().searchMessagesInChat(searchingQuery = "", dialog_id, mergeDialogId, classGuid, 0, threadMessageId, searchingUserMessages, searchingChatMessages, searchingReaction, searchingType = null);
+        String restoredText = pendingSearchTextBeforeAuthorPick != null ? pendingSearchTextBeforeAuthorPick : "";
+        pendingSearchTextBeforeAuthorPick = null;
+        if (restoredText.isEmpty()) {
+            searchItem.clearSearchText();
+        } else {
+            searchItem.setSearchFieldText(restoredText, false);
+        }
+        if (searchCalendarButton != null) {
+            searchCalendarButton.setVisibility(View.VISIBLE);
+        }
+        if (searchUserButton != null) {
+            searchUserButton.setVisibility(View.VISIBLE);
+        }
+        if (searchFilterButton != null) {
+            searchFilterButton.setVisibility(View.VISIBLE);
+        }
+        long peerId = searchingUserMessages != null ? searchingUserMessages.id : -searchingChatMessages.id;
+        searchingQuery = restoredText;
+        combinedSearchQuery = combinedSearchQuery.withFromPeer(peerId, fullName).withRawText(restoredText);
+        executeCurrentChatSearch(true);
     }
 
     private void updateTranslateItemVisibility() {
@@ -14024,6 +14102,17 @@ public class ChatActivity extends BaseFragment implements
                     int offset = (chatListView.getHeight() - messageHeight) / 2;
                     chatLayoutManager.scrollToPositionWithOffset(chatAdapter.messagesStartRow + messageIndex, offset);
                 }
+            }
+        }
+        if (show && isCombinedClientSearchActive()) {
+            ensureMessagesSearchListAdapter(true);
+            if (combinedSearchAdapter != null) {
+                combinedSearchAdapter.update(combinedSearchEngine.getMatchedMessages(), combinedSearchEngine.isLoading(), combinedSearchEngine.isEndReached());
+            }
+            if (combinedSearchEngine.getMatchedCount() < CombinedChatSearchEngine.LIST_TARGET_NEW_MATCHES
+                    && !combinedSearchEngine.isEndReached()
+                    && !combinedSearchEngine.isLoading()) {
+                combinedSearchEngine.loadMoreForList();
             }
         }
         if (searchExpandList != null) {
@@ -18512,7 +18601,7 @@ public class ChatActivity extends BaseFragment implements
         if (sideControlsButtonsLayout == null) {
             return;
         }
-        boolean show = canShowPagedownButton && !hasTextSelection() && !chatActivityEnterView.isRecordingAudioVideo() && !isInsideContainer && (!searching || getMediaDataController().searchResultMessages.isEmpty());
+        boolean show = canShowPagedownButton && !hasTextSelection() && !chatActivityEnterView.isRecordingAudioVideo() && !isInsideContainer && (!searching || !hasActiveSearchResults());
         if (show) {
             if (animated && (openAnimationStartTime == 0 || SystemClock.elapsedRealtime() < openAnimationStartTime + 150)) {
                 animated = false;
@@ -18530,7 +18619,7 @@ public class ChatActivity extends BaseFragment implements
         if (sideControlsButtonsLayout == null) {
             return;
         }
-        boolean show = !getMediaDataController().searchResultMessages.isEmpty() && searching && !searchingFiltered || chatMode == MODE_SEARCH && searchType == SEARCH_PUBLIC_POSTS && !messages.isEmpty();
+        boolean show = hasActiveSearchResults() && searching && !searchingFiltered || chatMode == MODE_SEARCH && searchType == SEARCH_PUBLIC_POSTS && !messages.isEmpty();
 
         sideControlsButtonsLayout.showButton(ChatActivitySideControlsButtonsLayout.BUTTON_SEARCH_UP, show, animated);
         sideControlsButtonsLayout.showButton(ChatActivitySideControlsButtonsLayout.BUTTON_SEARCH_DOWN, show, animated);
@@ -25600,6 +25689,10 @@ public class ChatActivity extends BaseFragment implements
             }
         } else if (id == NotificationCenter.chatSearchResultsAvailable) {
             if (classGuid == (Integer) args[0]) {
+                if (isCombinedClientSearchActive()) {
+                    return;
+                }
+                searchLastEndReached = true;
                 updateSearchUpDownButtonVisibility(true);
                 boolean jumpToMessage = (Boolean) args[6];
                 updateSearchButtons((Integer) args[2], (Integer) args[4], (Integer) args[5]);
@@ -25647,6 +25740,9 @@ public class ChatActivity extends BaseFragment implements
             }
         } else if (id == NotificationCenter.chatSearchResultsLoading) {
             if (classGuid == (Integer) args[0]) {
+                if (isCombinedClientSearchActive()) {
+                    return;
+                }
                 if (searchItem != null) {
                     searchItem.setShowSearchProgress(!TextUtils.isEmpty(searchingQuery) || searchingReaction != null);
                 }
@@ -28286,6 +28382,7 @@ public class ChatActivity extends BaseFragment implements
         }
 
         int commentsDeleted = 0;
+        boolean localBookmarksDeleted = false;
         for (int a = 0; a < size; a++) {
             Integer mid = markAsDeletedMessages.get(a);
             MessageObject obj = chatAdapter != null && chatAdapter.isFiltered ? filteredMessagesDict.get(mid) :  messagesDict[loadIndex].get(mid);
@@ -28315,6 +28412,12 @@ public class ChatActivity extends BaseFragment implements
                 }
                 repliesMessagesDict.remove(mid);
                 updateReplyMessageOwners(mid, null);
+                if (mid != null && canUseLocalBookmarks() && LocalBookmarksManager.getInstance(currentAccount).remove(dialog_id, getTopicId(), mid)) {
+                    localBookmarksDeleted = true;
+                }
+                if (mid != null && combinedSearchEngine != null && combinedSearchEngine.isActive()) {
+                    combinedSearchEngine.removeMessageById(mid);
+                }
             }
             if (obj != null) {
                 if (obj.messageOwner.reply_to != null && !(obj.messageOwner.action instanceof TLRPC.TL_messageActionPinMessage)) {
@@ -28453,6 +28556,10 @@ public class ChatActivity extends BaseFragment implements
                     updated = true;
                 }
             }
+        }
+        if (localBookmarksDeleted) {
+            updateLocalBookmarksMenuItem();
+            updateLocalBookmarksBar(true);
         }
         if (updatedReplies) {
             updateReplyMessageHeader(true);
@@ -28987,13 +29094,27 @@ public class ChatActivity extends BaseFragment implements
         if (searchCountText != null) {
             boolean animated = !LocaleController.isRTL;
             if (searchLastCount < 0) {
-                searchCountText.setText("", animated);
+                if (isCombinedClientSearchActive() && combinedSearchEngine.isLoading()) {
+                    searchCountText.setText(LocaleController.getString(R.string.ProSearchSearchingMore), animated);
+                } else {
+                    searchCountText.setText("", animated);
+                }
             } else if (searchLastCount == 0) {
-                searchCountText.setText(LocaleController.getString(R.string.NoResult), animated);
+                if (isCombinedClientSearchActive() && combinedSearchEngine.isLoading()) {
+                    searchCountText.setText(LocaleController.getString(R.string.ProSearchSearchingMore), animated);
+                } else {
+                    searchCountText.setText(LocaleController.getString(R.string.NoResult), animated);
+                }
             } else if (searchingFiltered) {
                 searchCountText.setText(LocaleController.formatPluralString("TaggedMessages", searchLastCount), animated);
             } else if (chatMode == MODE_SEARCH || isMessagesSearchListVisible()) {
-                searchCountText.setText(LocaleController.formatPluralString("SearchMessagesResultCount", searchLastCount, LocaleController.formatNumber(searchLastCount, ' ')), animated);
+                if (isCombinedClientSearchActive() && !searchLastEndReached) {
+                    searchCountText.setText(LocaleController.formatString(R.string.ProSearchListCountMore, searchLastCount), animated);
+                } else {
+                    searchCountText.setText(LocaleController.formatPluralString("SearchMessagesResultCount", searchLastCount, LocaleController.formatNumber(searchLastCount, ' ')), animated);
+                }
+            } else if (isCombinedClientSearchActive() && !searchLastEndReached) {
+                searchCountText.setText(LocaleController.formatString(R.string.ProSearchOfMore, searchLastIndex + 1, searchLastCount), animated);
             } else {
                 searchCountText.setText(LocaleController.formatString(R.string.Of, searchLastIndex + 1, searchLastCount), animated);
             }
@@ -30320,6 +30441,7 @@ public class ChatActivity extends BaseFragment implements
     }
 
     private void updatePinnedMessageView(boolean animated, int animateToNext) {
+        updateLocalBookmarksBar(animated);
         if (currentEncryptedChat != null || chatMode != 0) {
             return;
         }
@@ -36531,6 +36653,9 @@ public class ChatActivity extends BaseFragment implements
                     undoView.showWithAction(getUserConfig().getClientUserId(), UndoView.ACTION_FWD_MESSAGES, messages.size());
                 }
                 break;
+            } case OPTION_LOCAL_BOOKMARK: {
+                toggleLocalBookmarkForSelectedMessage();
+                break;
             } case OPTION_REPEAT: {
                 if (checkSlowMode(chatActivityEnterView.getSendButton())) {
                     return;
@@ -37650,7 +37775,17 @@ public class ChatActivity extends BaseFragment implements
         if (searchItem != null) {
             searchItem.setSearchFieldText(text, false);
         }
-        getMediaDataController().searchMessagesInChat(searchingQuery = (text == null ? "" : text), dialog_id, mergeDialogId, classGuid, 0, threadMessageId, false, searchingUserMessages, searchingChatMessages, !TextUtils.isEmpty(text), searchingReaction, searchingType = null);
+        searchingQuery = text == null ? "" : text;
+        searchingType = null;
+        pendingSearchTextBeforeAuthorPick = null;
+        resetCombinedSearchEngineOnly();
+        combinedSearchQuery = CombinedChatSearchQuery.EMPTY.withRawText(searchingQuery);
+        if (combinedSearchQuery.requiresClientFiltering()) {
+            executeCurrentChatSearch(!TextUtils.isEmpty(text));
+        } else {
+            updateCombinedSearchUi(false);
+            getMediaDataController().searchMessagesInChat(searchingQuery, dialog_id, mergeDialogId, classGuid, 0, threadMessageId, false, searchingUserMessages, searchingChatMessages, !TextUtils.isEmpty(text), searchingReaction, null);
+        }
         updatePinnedMessageView(true);
     }
 
@@ -37744,6 +37879,9 @@ public class ChatActivity extends BaseFragment implements
             searchItem.setSearchFieldText(hashtag, false);
             searchItem.setSearchFieldHint(LocaleController.getString(R.string.SearchHashtagsHint));
         }
+        resetCombinedSearchEngineOnly();
+        combinedSearchQuery = CombinedChatSearchQuery.EMPTY;
+        updateCombinedSearchUi(false);
         getMediaDataController().searchMessagesInChat(searchingQuery, dialog_id, mergeDialogId, classGuid, 0, threadMessageId, false, searchingUserMessages, searchingChatMessages, false, searchingReaction, null);
         updatePinnedMessageView(true);
         hashtagSearchEmptyView.showProgress(true);
@@ -41126,6 +41264,12 @@ public class ChatActivity extends BaseFragment implements
             searchingUserMessages = null;
             searchingChatMessages = null;
             searchingHashtag = null;
+            searchingType = null;
+            pendingSearchTextBeforeAuthorPick = null;
+            combinedSearchQuery = CombinedChatSearchQuery.EMPTY;
+            dismissCombinedSearchSheet();
+            resetCombinedSearchEngineOnly();
+            updateCombinedSearchUi(true);
 			searchItem.setSearchFieldHint(isSupportedTags() ? LocaleController.getString(R.string.SavedTagSearchHint) : LocaleController.getString(R.string.Search));
             searchItem.setSearchFieldCaption(null);
             animatorSearchFieldVisibility.setValue(false, true);
@@ -41326,7 +41470,14 @@ public class ChatActivity extends BaseFragment implements
                 hashtagSearchTabs.tabs.scrollToTab(defaultSearchPage, defaultSearchPage);
             }
 
-            getMediaDataController().searchMessagesInChat(searchingQuery, dialog_id, mergeDialogId, classGuid, 0, threadMessageId, searchingUserMessages, searchingChatMessages, searchingReaction, searchingType);
+            if (hashtags) {
+                resetCombinedSearchEngineOnly();
+                updateCombinedSearchUi(false);
+                getMediaDataController().searchMessagesInChat(searchingQuery, dialog_id, mergeDialogId, classGuid, 0, threadMessageId, searchingUserMessages, searchingChatMessages, searchingReaction, searchingType);
+            } else {
+                combinedSearchQuery = combinedSearchQuery.withRawText(searchingQuery);
+                executeCurrentChatSearch(true);
+            }
         }
 
         @Override
@@ -41337,8 +41488,18 @@ public class ChatActivity extends BaseFragment implements
             createSearchContainer();
             if (searchingForUser) {
                 mentionContainer.getAdapter().searchUsernameOrHashtag("@" + editText.getText().toString(), 0, messages, true, true);
-            } else if (searchingUserMessages == null && searchingChatMessages == null && searchUserButton != null && TextUtils.equals(editText.getText(), LocaleController.getString(R.string.SearchFrom))) {
-                searchUserButton.callOnClick();
+            } else {
+                if (searchingHashtag == null && editText != null) {
+                    String currentText = editText.getText().toString();
+                    boolean wasExact = combinedSearchQuery.hasExactPhraseActive();
+                    combinedSearchQuery = combinedSearchQuery.withRawText(currentText);
+                    if (wasExact != combinedSearchQuery.hasExactPhraseActive()) {
+                        updateCombinedSearchUi(true);
+                    }
+                }
+                if (searchingUserMessages == null && searchingChatMessages == null && searchUserButton != null && TextUtils.equals(editText.getText(), LocaleController.getString(R.string.SearchFrom))) {
+                    searchUserButton.callOnClick();
+                }
             }
             if (searchingHashtag != null) {
                 final boolean show = editText.length() == 0;
@@ -41386,6 +41547,12 @@ public class ChatActivity extends BaseFragment implements
                 }
                 searchingUserMessages = null;
                 searchingChatMessages = null;
+                pendingSearchTextBeforeAuthorPick = null;
+                combinedSearchQuery = combinedSearchQuery.withFromPeer(0L, "");
+                updateCombinedSearchUi(true);
+                if (combinedSearchQuery.hasSearchCriteria() || searchingReaction != null) {
+                    executeCurrentChatSearch(true);
+                }
             }
         }
 
@@ -45326,7 +45493,15 @@ public class ChatActivity extends BaseFragment implements
         themeDescriptions.add(new ThemeDescription(pinnedCounterTextView, ThemeDescription.FLAG_TEXTCOLOR, null, null, null, null, Theme.key_chat_topPanelTitle));
 
 
-        themeDescriptions.add(new ThemeDescription(searchFilterButton, ThemeDescription.FLAG_BACKGROUNDFILTER | ThemeDescription.FLAG_DRAWABLESELECTEDSTATE, null, null, null, null, Theme.key_actionBarActionModeDefaultSelector));
+        themeDescriptions.add(new ThemeDescription(searchFilterButton, ThemeDescription.FLAG_BACKGROUNDFILTER | ThemeDescription.FLAG_DRAWABLESELECTEDSTATE, null, null, null, () -> {
+            updateSearchFilterButtonAppearance();
+            if (localBookmarksBar != null) {
+                localBookmarksBar.updateColors();
+            }
+            if (combinedSearchBar != null) {
+                combinedSearchBar.updateColors();
+            }
+        }, Theme.key_actionBarActionModeDefaultSelector));
         themeDescriptions.add(new ThemeDescription(searchCalendarButton, ThemeDescription.FLAG_BACKGROUNDFILTER | ThemeDescription.FLAG_DRAWABLESELECTEDSTATE, null, null, null, null, Theme.key_actionBarActionModeDefaultSelector));
         themeDescriptions.add(new ThemeDescription(searchUserButton, ThemeDescription.FLAG_BACKGROUNDFILTER | ThemeDescription.FLAG_DRAWABLESELECTEDSTATE, null, null, null, null, Theme.key_actionBarActionModeDefaultSelector));
 
@@ -48892,6 +49067,30 @@ public class ChatActivity extends BaseFragment implements
             options.add(OPTION_WELCOME_REVERT);
             icons.add(R.drawable.outline_revert_24);
         }
+
+        MessageObject bookmarkTarget = getBookmarkTargetMessage();
+        if (canBookmarkMessage(bookmarkTarget) && !options.contains(OPTION_LOCAL_BOOKMARK)) {
+            boolean bookmarked = LocalBookmarksManager.getInstance(currentAccount)
+                    .isBookmarked(dialog_id, getTopicId(), bookmarkTarget.getId());
+            int insertIndex = options.indexOf(OPTION_UNPIN);
+            if (insertIndex < 0) {
+                insertIndex = options.indexOf(OPTION_PIN);
+            }
+            if (insertIndex < 0) {
+                insertIndex = options.indexOf(OPTION_SAVE_MESSAGE);
+            }
+            if (insertIndex >= 0) {
+                insertIndex++;
+            } else {
+                insertIndex = options.indexOf(OPTION_DELETE);
+                if (insertIndex < 0) {
+                    insertIndex = options.size();
+                }
+            }
+            items.add(insertIndex, LocaleController.getString(bookmarked ? R.string.ProBookmarkRemove : R.string.ProBookmarkAdd));
+            options.add(insertIndex, OPTION_LOCAL_BOOKMARK);
+            icons.add(insertIndex, bookmarked ? R.drawable.msg_unfave : R.drawable.msg_fave);
+        }
     }
 
     private boolean showWelcomeMessageRevertOption(MessageObject messageObject) {
@@ -49372,10 +49571,561 @@ public class ChatActivity extends BaseFragment implements
     private void goToNextOrPrevSearchMessage(boolean searchUp) {
         if (chatMode == MODE_SEARCH) {
             HashtagSearchController.getInstance(currentAccount).jumpToMessage(classGuid, hashtagSearchSelectedIndex + (searchUp ? 1 : -1), searchType);
+        } else if (isCombinedClientSearchActive()) {
+            combinedSearchEngine.step(searchUp ? !reversed : reversed);
+            showMessagesSearchListView(false);
         } else {
             getMediaDataController().searchMessagesInChat(null, dialog_id, mergeDialogId, classGuid, searchUp ? (reversed ? 2 : 1) : (reversed ? 1 : 2), threadMessageId, searchingUserMessages, searchingChatMessages, searchingReaction, searchingType);
             showMessagesSearchListView(false);
         }
+    }
+
+    // ---- Nekogram Pro: Local bookmarks & Combined chat search ----
+
+    private boolean canUseLocalBookmarks() {
+        return dialog_id != 0
+                && (chatMode == MODE_DEFAULT || chatMode == MODE_SAVED)
+                && !isReport()
+                && !inPreviewMode
+                && !isInsideContainer
+                && parentChatActivity == null;
+    }
+
+    private boolean canBookmarkMessage(MessageObject messageObject) {
+        return canUseLocalBookmarks()
+                && messageObject != null
+                && messageObject.messageOwner != null
+                && messageObject.getId() > 0
+                && !messageObject.isSending()
+                && !messageObject.isSendError()
+                && !messageObject.isSponsored()
+                && !messageObject.scheduled;
+    }
+
+    private MessageObject getBookmarkTargetMessage() {
+        if (selectedObjectGroup != null) {
+            MessageObject primary = selectedObjectGroup.findPrimaryMessageObject();
+            if (primary != null && primary.getId() > 0) {
+                return primary;
+            }
+        }
+        return selectedObject;
+    }
+
+    private String formatLocalBookmarksMenuTitle() {
+        int count = canUseLocalBookmarks()
+                ? LocalBookmarksManager.getInstance(currentAccount).getCountForChat(dialog_id, getTopicId())
+                : 0;
+        if (count > 0) {
+            return LocaleController.formatString(R.string.ProBookmarkMenuTitleCount, count);
+        }
+        return LocaleController.getString(R.string.ProBookmarkMenuTitle);
+    }
+
+    private void updateLocalBookmarksMenuItem() {
+        if (localBookmarksHeaderItem != null) {
+            localBookmarksHeaderItem.setText(formatLocalBookmarksMenuTitle());
+        }
+    }
+
+    private void updateLocalBookmarksBar(boolean animated) {
+        if (topPanelLayout == null) {
+            return;
+        }
+        boolean allowBar = canUseLocalBookmarks()
+                && !localBookmarksBarDismissed
+                && (actionBar == null || (!actionBar.isActionModeShowed() && !actionBar.isSearchFieldVisible()));
+        LocalBookmarksManager manager = allowBar ? LocalBookmarksManager.getInstance(currentAccount) : null;
+        int count = manager != null ? manager.getCountForChat(dialog_id, getTopicId()) : 0;
+        if (allowBar && count > 0) {
+            if (localBookmarksBar == null && getContext() != null) {
+                localBookmarksBar = new LocalBookmarksBar(getContext(), themeDelegate);
+                localBookmarksBar.setCallback(new LocalBookmarksBar.Callback() {
+                    @Override
+                    public void onOpenBookmarks() {
+                        openLocalBookmarksSheet();
+                    }
+
+                    @Override
+                    public void onDismissBar() {
+                        localBookmarksBarDismissed = true;
+                        updateLocalBookmarksBar(true);
+                    }
+                });
+                topPanelLayout.addView(localBookmarksBar, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, 36));
+                topPanelLayout.setPriority(localBookmarksBar, 13);
+                topPanelLayout.setDebugName(localBookmarksBar, "local bookmarks bar");
+            }
+            if (localBookmarksBar != null) {
+                localBookmarksBar.bind(count, manager.getLatestForChat(dialog_id, getTopicId()));
+                topPanelLayout.setViewVisible(localBookmarksBar, true, animated);
+            }
+        } else if (localBookmarksBar != null) {
+            topPanelLayout.setViewVisible(localBookmarksBar, false, animated);
+        }
+    }
+
+    private String resolveBookmarkSenderName(MessageObject messageObject) {
+        if (messageObject == null || messageObject.messageOwner == null) {
+            return "";
+        }
+        if (currentChat != null && ChatObject.isChannelAndNotMegaGroup(currentChat)) {
+            String title = currentChat.title != null ? currentChat.title : "";
+            String author = messageObject.messageOwner.post_author;
+            if (!TextUtils.isEmpty(author) && !title.isEmpty()) {
+                return title + " (" + author + ")";
+            }
+            return !title.isEmpty() ? title : (author != null ? author : "");
+        }
+        long fromId = messageObject.getFromChatId();
+        if (fromId > 0) {
+            TLRPC.User user = getMessagesController().getUser(fromId);
+            if (user != null) {
+                return UserObject.getUserName(user);
+            }
+        } else if (fromId < 0) {
+            TLRPC.Chat chat = getMessagesController().getChat(-fromId);
+            if (chat != null && !TextUtils.isEmpty(chat.title)) {
+                return chat.title;
+            }
+        }
+        if (currentChat != null && !TextUtils.isEmpty(currentChat.title)) {
+            return currentChat.title;
+        }
+        if (currentUser != null) {
+            return UserObject.getUserName(currentUser);
+        }
+        return "";
+    }
+
+    private void toggleLocalBookmarkForSelectedMessage() {
+        MessageObject target = getBookmarkTargetMessage();
+        if (!canBookmarkMessage(target)) {
+            return;
+        }
+        long topicId = getTopicId();
+        int messageId = target.getId();
+        LocalBookmarksManager manager = LocalBookmarksManager.getInstance(currentAccount);
+        LocalBookmarkEntry existing = manager.getBookmark(dialog_id, topicId, messageId);
+        if (existing != null) {
+            manager.remove(dialog_id, topicId, messageId);
+            updateLocalBookmarksMenuItem();
+            updateLocalBookmarksBar(true);
+            if (BulletinFactory.canShowBulletin(this) && getContext() != null) {
+                Drawable icon = ContextCompat.getDrawable(getContext(), R.drawable.msg_unfave);
+                BulletinFactory.of(this).createSimpleBulletin(
+                        icon,
+                        LocaleController.getString(R.string.ProBookmarkRemoved),
+                        LocaleController.getString(R.string.ProBookmarkUndo),
+                        () -> {
+                            manager.addOrUpdate(existing);
+                            localBookmarksBarDismissed = false;
+                            updateLocalBookmarksMenuItem();
+                            updateLocalBookmarksBar(true);
+                        }
+                ).show();
+            }
+            return;
+        }
+        LocalBookmarkEntry.ContentType type = LocalBookmarkEntry.classifyContentType(target);
+        String preview = LocalBookmarkEntry.extractPreviewText(target, LocalBookmarksSheet.labelForType(type));
+        String sender = resolveBookmarkSenderName(target);
+        LocalBookmarkEntry entry = new LocalBookmarkEntry(
+                currentAccount,
+                dialog_id,
+                topicId,
+                messageId,
+                System.currentTimeMillis(),
+                target.messageOwner.date,
+                sender,
+                preview,
+                type,
+                ""
+        );
+        manager.addOrUpdate(entry);
+        localBookmarksBarDismissed = false;
+        updateLocalBookmarksMenuItem();
+        updateLocalBookmarksBar(true);
+        if (BulletinFactory.canShowBulletin(this) && getContext() != null) {
+            Drawable icon = ContextCompat.getDrawable(getContext(), R.drawable.msg_fave);
+            BulletinFactory.of(this).createSimpleBulletin(
+                    icon,
+                    LocaleController.getString(R.string.ProBookmarkAdded),
+                    LocaleController.getString(R.string.ProBookmarkOpen),
+                    this::openLocalBookmarksSheet
+            ).show();
+        }
+    }
+
+    private void openLocalBookmarksSheet() {
+        if (!canUseLocalBookmarks() || getParentActivity() == null) {
+            return;
+        }
+        dismissLocalBookmarksSheet();
+        LocalBookmarksSheet sheet = LocalBookmarksSheet.show(
+                getParentActivity(),
+                currentAccount,
+                dialog_id,
+                getTopicId(),
+                themeDelegate,
+                new LocalBookmarksSheet.Delegate() {
+                    @Override
+                    public void onOpenMessage(LocalBookmarkEntry entry) {
+                        if (entry != null && entry.messageId > 0) {
+                            scrollToMessageId(entry.messageId, 0, true, 0, true, 0);
+                        }
+                    }
+
+                    @Override
+                    public void onBookmarksChanged() {
+                        updateLocalBookmarksMenuItem();
+                        updateLocalBookmarksBar(true);
+                    }
+                }
+        );
+        if (sheet != null) {
+            activeLocalBookmarksSheetRef = new WeakReference<>(sheet);
+        }
+    }
+
+    private boolean isCombinedClientSearchActive() {
+        return combinedSearchEngine != null && combinedSearchEngine.isActive() && searchingHashtag == null;
+    }
+
+    private boolean hasActiveSearchResults() {
+        if (isCombinedClientSearchActive()) {
+            return combinedSearchEngine.getMatchedCount() > 0;
+        }
+        return !getMediaDataController().searchResultMessages.isEmpty();
+    }
+
+    private void ensureCombinedSearchComponents() {
+        if (combinedSearchEngine == null) {
+            combinedSearchEngine = new CombinedChatSearchEngine(currentAccount, new CombinedChatSearchEngine.Listener() {
+                @Override
+                public void onCombinedSearchLoading(boolean isLoading) {
+                    if (searchItem != null) {
+                        searchItem.setShowSearchProgress(isLoading);
+                    }
+                    onSearchLoadingUpdate(isLoading);
+                    if (combinedSearchAdapter != null && combinedSearchEngine != null) {
+                        combinedSearchAdapter.update(
+                                combinedSearchEngine.getMatchedMessages(),
+                                isLoading,
+                                combinedSearchEngine.isEndReached()
+                        );
+                    }
+                    updateSearchCountText();
+                }
+
+                @Override
+                public void onCombinedSearchResults(boolean jumpToMessage, MessageObject targetMessage, int mask, int currentIndex, int matchedCount, boolean endReached) {
+                    searchLastEndReached = endReached;
+                    updateSearchUpDownButtonVisibility(true);
+                    updatePagedownButtonVisibility(true);
+                    updateSearchButtons(mask, currentIndex, matchedCount);
+                    if (combinedSearchAdapter != null && combinedSearchEngine != null) {
+                        combinedSearchAdapter.update(
+                                combinedSearchEngine.getMatchedMessages(),
+                                combinedSearchEngine.isLoading(),
+                                endReached
+                        );
+                    }
+                    if (jumpToMessage) {
+                        if (targetMessage != null && targetMessage.getId() != 0) {
+                            final boolean wasFiltered = chatAdapter.isFiltered;
+                            setFilterMessages(false);
+                            if (!wasFiltered) {
+                                scrollToMessageId(targetMessage.getId(), 0, true, targetMessage.getDialogId() == dialog_id ? 0 : 1, true, 0);
+                            } else {
+                                updateVisibleRows();
+                            }
+                        } else {
+                            setFilterMessages(false);
+                            updateVisibleRows();
+                        }
+                        onSearchLoadingUpdate(false);
+                    }
+                    if (searchItem != null) {
+                        searchItem.setShowSearchProgress(false);
+                    }
+                }
+            });
+        }
+        if (combinedSearchAdapter == null && getContext() != null) {
+            combinedSearchAdapter = new CombinedChatSearchAdapter(
+                    getContext(),
+                    this,
+                    themeDelegate,
+                    currentAccount,
+                    dialog_id == getUserConfig().getClientUserId()
+            );
+        }
+    }
+
+    private void ensureMessagesSearchListAdapter(boolean useCombined) {
+        if (messagesSearchListView == null) {
+            return;
+        }
+        RecyclerView.Adapter<?> target = useCombined ? combinedSearchAdapter : messagesSearchAdapter;
+        if (target != null && messagesSearchListView.getAdapter() != target) {
+            messagesSearchListView.setAdapter(target);
+        }
+    }
+
+    private void resetCombinedSearchEngineOnly() {
+        if (combinedSearchEngine != null && combinedSearchEngine.isActive()) {
+            combinedSearchEngine.reset();
+        }
+        searchLastEndReached = true;
+        ensureMessagesSearchListAdapter(false);
+    }
+
+    private void updateSearchFilterButtonAppearance() {
+        if (searchFilterButton == null) {
+            return;
+        }
+        int activeCount = combinedSearchQuery != null ? combinedSearchQuery.getActiveFilterCount() : 0;
+        int iconColor = getThemedColor(activeCount > 0 ? Theme.key_windowBackgroundWhiteBlueText2 : Theme.key_chat_searchPanelIcons);
+        searchFilterButton.setColorFilter(new PorterDuffColorFilter(iconColor, PorterDuff.Mode.MULTIPLY));
+        searchFilterButton.invalidate();
+    }
+
+    private void updateCombinedSearchUi(boolean animated) {
+        updateSearchFilterButtonAppearance();
+        if (topPanelLayout == null) {
+            return;
+        }
+        boolean showBar = (searching || (actionBar != null && actionBar.isSearchFieldVisible()))
+                && searchingHashtag == null
+                && !searchingForUser
+                && combinedSearchQuery != null
+                && combinedSearchQuery.hasAnyActiveFilter();
+        if (showBar) {
+            if (combinedSearchBar == null && getContext() != null) {
+                combinedSearchBar = new CombinedChatSearchBar(getContext(), themeDelegate);
+                combinedSearchBar.setCallback(new CombinedChatSearchBar.Callback() {
+                    @Override
+                    public void onRemoveFromPeer() {
+                        clearSearchAuthorState();
+                        applyCombinedSearchQuery(combinedSearchQuery.withFromPeer(0L, ""));
+                    }
+
+                    @Override
+                    public void onRemoveMediaType() {
+                        applyCombinedSearchQuery(combinedSearchQuery.withMediaType(CombinedChatSearchQuery.MediaType.ALL));
+                    }
+
+                    @Override
+                    public void onRemoveDateRange() {
+                        applyCombinedSearchQuery(combinedSearchQuery.withDateRange(0, 0));
+                    }
+
+                    @Override
+                    public void onRemoveForwarded() {
+                        applyCombinedSearchQuery(combinedSearchQuery.withForwardedOnly(false));
+                    }
+
+                    @Override
+                    public void onRemoveExactPhrase() {
+                        String stripped = CombinedChatSearchFilter.stripQuotes(combinedSearchQuery.rawText);
+                        applyCombinedSearchQuery(combinedSearchQuery.withRawText(stripped).withExactPhrase(false));
+                    }
+
+                    @Override
+                    public void onResetAll() {
+                        clearSearchAuthorState();
+                        applyCombinedSearchQuery(combinedSearchQuery.clearFiltersKeepingText());
+                    }
+                });
+                topPanelLayout.addView(combinedSearchBar, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, 40));
+                topPanelLayout.setPriority(combinedSearchBar, 0);
+                topPanelLayout.setDebugName(combinedSearchBar, "combined search bar");
+            }
+            if (combinedSearchBar != null) {
+                combinedSearchBar.setQuery(combinedSearchQuery);
+                topPanelLayout.setViewVisible(combinedSearchBar, true, animated);
+            }
+        } else if (combinedSearchBar != null) {
+            topPanelLayout.setViewVisible(combinedSearchBar, false, animated);
+        }
+    }
+
+    private void clearSearchAuthorState() {
+        searchingUserMessages = null;
+        searchingChatMessages = null;
+        pendingSearchTextBeforeAuthorPick = null;
+        if (searchItem != null) {
+            searchItem.setSearchFieldCaption(null);
+            searchItem.setSearchFieldHint(isSupportedTags()
+                    ? LocaleController.getString(R.string.SavedTagSearchHint)
+                    : LocaleController.getString(R.string.Search));
+        }
+        if (searchCalendarButton != null) {
+            searchCalendarButton.setVisibility(View.VISIBLE);
+        }
+        if (searchUserButton != null) {
+            searchUserButton.setVisibility(View.VISIBLE);
+        }
+        if (searchFilterButton != null) {
+            searchFilterButton.setVisibility(View.VISIBLE);
+        }
+    }
+
+    private void openCombinedSearchSheet() {
+        if (getParentActivity() == null || searchingHashtag != null) {
+            return;
+        }
+        if (searchItem != null && searchItem.getSearchField() != null) {
+            AndroidUtilities.hideKeyboard(searchItem.getSearchField());
+            String fieldText = searchItem.getSearchField().getText() != null
+                    ? searchItem.getSearchField().getText().toString()
+                    : "";
+            combinedSearchQuery = combinedSearchQuery.withRawText(fieldText);
+        }
+        dismissCombinedSearchSheet();
+        CombinedChatSearchSheet sheet = CombinedChatSearchSheet.show(
+                getParentActivity(),
+                combinedSearchQuery,
+                searchUserButton != null,
+                themeDelegate,
+                new CombinedChatSearchSheet.Delegate() {
+                    @Override
+                    public void onApplyFilters(CombinedChatSearchQuery query) {
+                        if (!query.hasFromPeer() && (searchingUserMessages != null || searchingChatMessages != null)) {
+                            clearSearchAuthorState();
+                        }
+                        applyCombinedSearchQuery(query);
+                    }
+
+                    @Override
+                    public void onPickAuthor(CombinedChatSearchQuery draftQuery) {
+                        combinedSearchQuery = draftQuery;
+                        pendingSearchTextBeforeAuthorPick = draftQuery.rawText;
+                        if (searchUserButton != null) {
+                            searchUserButton.callOnClick();
+                        }
+                    }
+                }
+        );
+        if (sheet != null) {
+            activeCombinedSearchSheetRef = new WeakReference<>(sheet);
+        }
+    }
+
+    private void applyCombinedSearchQuery(CombinedChatSearchQuery query) {
+        if (query == null) {
+            query = CombinedChatSearchQuery.EMPTY;
+        }
+        if (searchItem != null && searchItem.getSearchField() != null) {
+            String currentField = searchItem.getSearchField().getText() != null
+                    ? searchItem.getSearchField().getText().toString()
+                    : "";
+            if (!TextUtils.equals(currentField, query.rawText)) {
+                searchItem.setSearchFieldText(query.rawText, false);
+            }
+        }
+        combinedSearchQuery = query;
+        searchingQuery = query.rawText;
+        searchingType = CombinedChatSearchFilter.toNullableMessagesFilter(query.mediaType);
+
+        if (query.hasSearchCriteria() || searchingReaction != null) {
+            executeCurrentChatSearch(true);
+        } else {
+            resetCombinedSearchEngineOnly();
+            getMediaDataController().clearFoundMessageObjects();
+            setFilterMessages(false);
+            if (messagesSearchAdapter != null) {
+                messagesSearchAdapter.notifyDataSetChanged();
+            }
+            updateSearchButtons(0, 0, -1);
+            updateSearchUpDownButtonVisibility(true);
+            updatePagedownButtonVisibility(true);
+            updateCombinedSearchUi(true);
+        }
+    }
+
+    private void executeCurrentChatSearch(boolean jumpToMessage) {
+        if (searchingHashtag != null) {
+            return;
+        }
+        searchingQuery = combinedSearchQuery.rawText;
+        searchingType = CombinedChatSearchFilter.toNullableMessagesFilter(combinedSearchQuery.mediaType);
+        updateCombinedSearchUi(true);
+
+        if (combinedSearchQuery.requiresClientFiltering()) {
+            ensureCombinedSearchComponents();
+            searchingFiltered = false;
+            setFilterMessages(false);
+            getMediaDataController().clearFoundMessageObjects();
+            ensureMessagesSearchListAdapter(true);
+            searchLastEndReached = false;
+            updateSearchButtons(0, 0, -1);
+            updateSearchUpDownButtonVisibility(true);
+            updatePagedownButtonVisibility(true);
+            combinedSearchEngine.startSearch(
+                    combinedSearchQuery,
+                    dialog_id,
+                    mergeDialogId,
+                    threadMessageId,
+                    searchingUserMessages,
+                    searchingChatMessages,
+                    searchingReaction,
+                    jumpToMessage,
+                    isMessagesSearchListVisible()
+            );
+        } else {
+            resetCombinedSearchEngineOnly();
+            getMediaDataController().clearFoundMessageObjects();
+            updateSearchButtons(0, 0, -1);
+            updateSearchUpDownButtonVisibility(true);
+            updatePagedownButtonVisibility(true);
+            getMediaDataController().searchMessagesInChat(
+                    searchingQuery,
+                    dialog_id,
+                    mergeDialogId,
+                    classGuid,
+                    0,
+                    threadMessageId,
+                    false,
+                    searchingUserMessages,
+                    searchingChatMessages,
+                    jumpToMessage,
+                    searchingReaction,
+                    searchingType
+            );
+        }
+    }
+
+    private void dismissLocalBookmarksSheet() {
+        if (activeLocalBookmarksSheetRef != null) {
+            LocalBookmarksSheet sheet = activeLocalBookmarksSheetRef.get();
+            activeLocalBookmarksSheetRef = null;
+            if (sheet != null) {
+                try {
+                    sheet.dismiss();
+                } catch (Exception ignored) {
+                }
+            }
+        }
+    }
+
+    private void dismissCombinedSearchSheet() {
+        if (activeCombinedSearchSheetRef != null) {
+            CombinedChatSearchSheet sheet = activeCombinedSearchSheetRef.get();
+            activeCombinedSearchSheetRef = null;
+            if (sheet != null) {
+                try {
+                    sheet.dismiss();
+                } catch (Exception ignored) {
+                }
+            }
+        }
+    }
+
+    private void dismissActiveProSheets() {
+        dismissLocalBookmarksSheet();
+        dismissCombinedSearchSheet();
     }
 
     private void loadLastUnreadMention() {
