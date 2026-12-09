@@ -171,6 +171,7 @@ import me.vkryl.android.animator.BoolAnimator;
 import me.vkryl.android.animator.FactorAnimator;
 import me.vkryl.core.BitwiseUtils;
 import tw.nekomimi.nekogram.helpers.ActionConfirmHelper;
+import tw.nekomimi.nekogram.helpers.MediaPreviewState;
 import tw.nekomimi.nekogram.helpers.MessageHelper;
 
 @SuppressLint("ViewConstructor")
@@ -2089,7 +2090,9 @@ public class EmojiView extends FrameLayout implements
                             return;
                         }
                         if (position < gifAdapter.recentItemsCount) {
-                            delegate.onGifSelected(view, recentGifs.get(position), null, "gif", true, 0, 0);
+                            TLRPC.Document gifDoc = recentGifs.get(position);
+                            MediaPreviewState.recordGifTap(gifDoc, MediaPreviewState.isViewPreviewReady(view));
+                            delegate.onGifSelected(view, gifDoc, null, "gif", true, 0, 0);
                         } else {
                             int resultPos = position;
                             if (gifAdapter.recentItemsCount > 0) {
@@ -2097,14 +2100,18 @@ public class EmojiView extends FrameLayout implements
                                 resultPos--; // trending section item
                             }
                             if (resultPos >= 0 && resultPos < gifAdapter.results.size()) {
-                                delegate.onGifSelected(view, gifAdapter.results.get(resultPos), null, gifAdapter.bot, true, 0, 0);
+                                TLRPC.BotInlineResult gifResult = gifAdapter.results.get(resultPos);
+                                MediaPreviewState.recordGifTap(gifResult, MediaPreviewState.isViewPreviewReady(view));
+                                delegate.onGifSelected(view, gifResult, null, gifAdapter.bot, true, 0, 0);
                             }
                         }
                     } else if (gifGridView.getAdapter() == gifSearchAdapter) {
                         if (position < 0 || position >= gifSearchAdapter.results.size()) {
                             return;
                         }
-                        delegate.onGifSelected(view, gifSearchAdapter.results.get(position), gifSearchAdapter.lastSearchImageString, gifSearchAdapter.bot, true, 0, 0);
+                        TLRPC.BotInlineResult gifResult = gifSearchAdapter.results.get(position);
+                        MediaPreviewState.recordGifTap(gifResult, MediaPreviewState.isViewPreviewReady(view));
+                        delegate.onGifSelected(view, gifResult, gifSearchAdapter.lastSearchImageString, gifSearchAdapter.bot, true, 0, 0);
                         updateRecentGifs();
                     }
                 };
@@ -2358,7 +2365,10 @@ public class EmojiView extends FrameLayout implements
                 if (cell.isDisabled()) {
                     return;
                 }
-                if (!ActionConfirmHelper.shouldConfirmSingleTapSticker(NekoConfig.confirmSendSticker, true, false, 0, false)) {
+                final boolean previewReady = MediaPreviewState.isPreviewReady(cell.getImageView());
+                MediaPreviewState.recordStickerTap(cell.getSticker(), previewReady);
+                final int effectiveScheduleDate = delegate != null && delegate.isInScheduleMode() ? 1 : 0;
+                if (!ActionConfirmHelper.shouldConfirmStickerSend(NekoConfig.confirmSendSticker, NekoConfig.confirmMediaWithoutPreview, previewReady, true, false, effectiveScheduleDate, false)) {
                     cell.disable();
                 }
                 delegate.onStickerSelected(cell, cell.getSticker(), query, cell.getParentObject(), cell.getSendAnimationData(), true, 0, 0);

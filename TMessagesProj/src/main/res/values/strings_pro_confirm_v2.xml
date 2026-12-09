@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="ProConfirmMediaWithoutPreview">Confirm stickers &amp; GIFs without preview</string>
+    <string name="ProConfirmMediaWithoutPreviewDesc">Ask before sending if the image has not loaded yet.</string>
+    <string name="ProConfirmSendStickerNoPreviewMessage">Preview has not loaded yet. Send this sticker?</string>
+    <string name="ProConfirmSendGifNoPreviewMessage">Preview has not loaded yet. Send this GIF?</string>
+    <string name="ProAttachExternalCameraUnavailable">No camera app found on this device.</string>
+</resources>

@@ -22,6 +22,7 @@ import android.animation.ObjectAnimator;
 import android.animation.ValueAnimator;
 import android.annotation.SuppressLint;
 import android.app.Activity;
+import android.content.ActivityNotFoundException;
 import android.content.Context;
 import android.content.ContextWrapper;
 import android.content.DialogInterface;
@@ -2972,7 +2973,12 @@ public class ChatAttachAlert extends BottomSheet implements NotificationCenter.N
                     return true;
                 }
                 if (delegate != null) {
-                    delegate.didPressedButton(0, false, true, 0, 0, 0, isCaptionAbove(), false, 0);
+                    try {
+                        delegate.didPressedButton(0, false, true, 0, 0, 0, isCaptionAbove(), false, 0);
+                    } catch (ActivityNotFoundException e) {
+                        FileLog.e(e);
+                        android.widget.Toast.makeText(getContext(), getString(R.string.ProAttachExternalCameraUnavailable), android.widget.Toast.LENGTH_SHORT).show();
+                    }
                     return true;
                 }
                 return false;

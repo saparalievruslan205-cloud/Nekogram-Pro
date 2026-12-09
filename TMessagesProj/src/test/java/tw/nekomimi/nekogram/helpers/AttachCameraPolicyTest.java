@@ -2,6 +2,7 @@ package tw.nekomimi.nekogram.helpers;
 
 import android.app.Application;
 import android.content.Context;
+import android.content.SharedPreferences;
 
 import org.junit.After;
 import org.junit.Before;
@@ -10,10 +11,12 @@ import org.junit.runner.RunWith;
 import org.robolectric.RobolectricTestRunner;
 import org.robolectric.RuntimeEnvironment;
 import org.robolectric.annotation.Config;
+import org.robolectric.util.ReflectionHelpers;
 import org.telegram.messenger.ApplicationLoader;
 
 import tw.nekomimi.nekogram.NekoConfig;
 
+import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
@@ -29,6 +32,11 @@ public class AttachCameraPolicyTest {
         Application app = RuntimeEnvironment.getApplication();
         ApplicationLoader.applicationContext = app;
         app.getSharedPreferences("nekoconfig", Context.MODE_PRIVATE).edit().clear().commit();
+        NekoConfig.loadConfig(false);
+        SharedPreferences nekoPrefs = ReflectionHelpers.getStaticField(NekoConfig.class, "preferences");
+        if (nekoPrefs != null) {
+            nekoPrefs.edit().clear().commit();
+        }
         NekoConfig.importConfigs("{}");
     }
 
@@ -140,5 +148,65 @@ public class AttachCameraPolicyTest {
 
         assertFalse(AttachCameraPolicy.shouldRequireCameraPermissionForGalleryBadge(true));
         assertTrue(AttachCameraPolicy.shouldRequireCameraPermissionForGalleryBadge(false));
+    }
+
+    @Test
+    public void disableInstantCameraMigrationPreservesLegacyBehaviorForUpgrades() {
+        // Fresh install without stored key -> true
+        assertTrue(AttachCameraPolicy.resolveDisableInstantCamera(false, false, false));
+        // Upgrade from older version without stored key -> false (legacy default)
+        assertFalse(AttachCameraPolicy.resolveDisableInstantCamera(false, false, true));
+        // Explicit user choice always wins
+        assertTrue(AttachCameraPolicy.resolveDisableInstantCamera(true, true, true));
+        assertFalse(AttachCameraPolicy.resolveDisableInstantCamera(true, false, false));
+
+        // End-to-end NekoConfig upgrade simulation: other keys exist, disableInstantCamera absent
+        SharedPreferences nekoPrefs = ReflectionHelpers.getStaticField(NekoConfig.class, "preferences");
+        nekoPrefs.edit()
+                .clear()
+                .putBoolean("askBeforeCall", true)
+                .commit();
+        NekoConfig.loadConfig(true);
+        assertFalse(NekoConfig.disableInstantCamera);
+        assertTrue(nekoPrefs.contains(AttachCameraPolicy.PREF_KEY_DISABLE_INSTANT_CAMERA));
+    }
+
+    @Test
+    public void adapterPositionMappingIsConsistentAcrossAllGridCombinations() {
+        final int itemsPerRow = 3;
+
+        // 1. No camera tile, no avatar constructor (e.g. non-gallery album or instant camera disabled)
+        assertEquals(0, AttachCameraPolicy.mapAdapterPositionToPhotoIndex(0, false, false, itemsPerRow, false));
+        assertEquals(1, AttachCameraPolicy.mapAdapterPositionToPhotoIndex(1, false, false, itemsPerRow, false));
+        assertEquals(5, AttachCameraPolicy.mapAdapterPositionToPhotoIndex(5, false, false, itemsPerRow, false));
+        assertFalse(AttachCameraPolicy.isAvatarConstructorPosition(0, false, false, itemsPerRow, false));
+
+        // 2. No camera tile, WITH avatar constructor -> pos 0 is constructor, pos 1 is photo 0
+        assertTrue(AttachCameraPolicy.isAvatarConstructorPosition(0, false, false, itemsPerRow, true));
+        assertEquals(-1, AttachCameraPolicy.mapAdapterPositionToPhotoIndex(0, false, false, itemsPerRow, true));
+        assertEquals(0, AttachCameraPolicy.mapAdapterPositionToPhotoIndex(1, false, false, itemsPerRow, true));
+        assertEquals(1, AttachCameraPolicy.mapAdapterPositionToPhotoIndex(2, false, false, itemsPerRow, true));
+
+        // 3. Camera tile WITHOUT space row, no avatar constructor -> pos 0 is camera, pos 1 is photo 0
+        assertEquals(-1, AttachCameraPolicy.mapAdapterPositionToPhotoIndex(0, true, false, itemsPerRow, false));
+        assertEquals(0, AttachCameraPolicy.mapAdapterPositionToPhotoIndex(1, true, false, itemsPerRow, false));
+        assertEquals(1, AttachCameraPolicy.mapAdapterPositionToPhotoIndex(2, true, false, itemsPerRow, false));
+
+        // 4. Camera tile WITH space row (pos 3), no avatar constructor -> pos 0 camera, 1->0, 2->1, 3 space, 4->2, 5->3
+        assertEquals(-1, AttachCameraPolicy.mapAdapterPositionToPhotoIndex(0, true, true, itemsPerRow, false));
+        assertEquals(0, AttachCameraPolicy.mapAdapterPositionToPhotoIndex(1, true, true, itemsPerRow, false));
+        assertEquals(1, AttachCameraPolicy.mapAdapterPositionToPhotoIndex(2, true, true, itemsPerRow, false));
+        assertEquals(-1, AttachCameraPolicy.mapAdapterPositionToPhotoIndex(3, true, true, itemsPerRow, false));
+        assertEquals(2, AttachCameraPolicy.mapAdapterPositionToPhotoIndex(4, true, true, itemsPerRow, false));
+        assertEquals(3, AttachCameraPolicy.mapAdapterPositionToPhotoIndex(5, true, true, itemsPerRow, false));
+
+        // 5. Camera tile WITH space row (pos 3) AND avatar constructor -> pos 0 camera, pos 1 constructor, pos 2->0, pos 3 space, pos 4->1
+        assertEquals(-1, AttachCameraPolicy.mapAdapterPositionToPhotoIndex(0, true, true, itemsPerRow, true));
+        assertTrue(AttachCameraPolicy.isAvatarConstructorPosition(1, true, true, itemsPerRow, true));
+        assertEquals(-1, AttachCameraPolicy.mapAdapterPositionToPhotoIndex(1, true, true, itemsPerRow, true));
+        assertEquals(0, AttachCameraPolicy.mapAdapterPositionToPhotoIndex(2, true, true, itemsPerRow, true));
+        assertEquals(-1, AttachCameraPolicy.mapAdapterPositionToPhotoIndex(3, true, true, itemsPerRow, true));
+        assertEquals(1, AttachCameraPolicy.mapAdapterPositionToPhotoIndex(4, true, true, itemsPerRow, true));
+        assertEquals(2, AttachCameraPolicy.mapAdapterPositionToPhotoIndex(5, true, true, itemsPerRow, true));
     }
 }

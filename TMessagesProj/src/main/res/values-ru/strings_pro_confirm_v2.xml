@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="ProConfirmMediaWithoutPreview">Подтверждать стикеры и GIF без превью</string>
+    <string name="ProConfirmMediaWithoutPreviewDesc">Спрашивать перед отправкой, если картинка ещё не загрузилась.</string>
+    <string name="ProConfirmSendStickerNoPreviewMessage">Превью не загрузилось. Отправить этот стикер?</string>
+    <string name="ProConfirmSendGifNoPreviewMessage">Превью не загрузилось. Отправить этот GIF?</string>
+    <string name="ProAttachExternalCameraUnavailable">На устройстве не найдено приложение камеры.</string>
+</resources>

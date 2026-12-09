@@ -7,6 +7,7 @@ package tw.nekomimi.nekogram.helpers;
 public final class AttachCameraPolicy {
 
     public static final boolean DEFAULT_DISABLE_INSTANT_CAMERA = true;
+    public static final boolean LEGACY_DEFAULT_DISABLE_INSTANT_CAMERA = false;
     public static final String PREF_KEY_DISABLE_INSTANT_CAMERA = "disableInstantCamera";
 
     private AttachCameraPolicy() {
@@ -14,10 +15,22 @@ public final class AttachCameraPolicy {
 
     /**
      * Resolves {@code disableInstantCamera} preserving any explicitly saved user choice while
-     * defaulting clean installs and untouched upgrades to {@code true}.
+     * defaulting clean installs to {@code true}.
      */
     public static boolean resolveDisableInstantCamera(boolean hasStoredValue, boolean storedValue) {
-        return hasStoredValue ? storedValue : DEFAULT_DISABLE_INSTANT_CAMERA;
+        return resolveDisableInstantCamera(hasStoredValue, storedValue, false);
+    }
+
+    /**
+     * Resolves {@code disableInstantCamera} preserving any explicitly saved user choice, keeping
+     * the legacy {@code false} behavior for existing installs upgraded from an older version where
+     * the key was never written, and defaulting fresh installs to {@code true}.
+     */
+    public static boolean resolveDisableInstantCamera(boolean hasStoredValue, boolean storedValue, boolean isExistingInstall) {
+        if (hasStoredValue) {
+            return storedValue;
+        }
+        return isExistingInstall ? LEGACY_DEFAULT_DISABLE_INSTANT_CAMERA : DEFAULT_DISABLE_INSTANT_CAMERA;
     }
 
     /**
@@ -93,5 +106,71 @@ public final class AttachCameraPolicy {
      */
     public static boolean shouldRequireCameraPermissionForGalleryBadge(boolean disableInstantCamera) {
         return !disableInstantCamera;
+    }
+
+    /**
+     * Maps a {@code PhotoAttachAdapter} RecyclerView position to a 0-based photo index
+     * ({@code cameraPhotos + albumPhotos}), or returns {@code -1} if {@code position} points to
+     * a non-photo slot (camera tile, camera space row, or avatar constructor tile).
+     */
+    public static int mapAdapterPositionToPhotoIndex(
+            int position,
+            boolean hasCameraTile,
+            boolean hasCameraSpaceRow,
+            int itemsPerRow,
+            boolean showAvatarConstructor
+    ) {
+        if (position < 0) {
+            return -1;
+        }
+        if (hasCameraTile && position == 0) {
+            return -1;
+        }
+        if (hasCameraSpaceRow && position == itemsPerRow) {
+            return -1;
+        }
+        int photoPosition = position;
+        if (hasCameraSpaceRow && position > itemsPerRow) {
+            photoPosition--;
+        }
+        if (hasCameraTile) {
+            photoPosition--;
+        }
+        if (showAvatarConstructor) {
+            if (photoPosition == 0) {
+                return -1;
+            }
+            photoPosition--;
+        }
+        return photoPosition >= 0 ? photoPosition : -1;
+    }
+
+    /**
+     * Returns {@code true} when {@code position} corresponds to the avatar constructor tile.
+     */
+    public static boolean isAvatarConstructorPosition(
+            int position,
+            boolean hasCameraTile,
+            boolean hasCameraSpaceRow,
+            int itemsPerRow,
+            boolean showAvatarConstructor
+    ) {
+        if (!showAvatarConstructor || position < 0) {
+            return false;
+        }
+        if (hasCameraTile && position == 0) {
+            return false;
+        }
+        if (hasCameraSpaceRow && position == itemsPerRow) {
+            return false;
+        }
+        int localPosition = position;
+        if (hasCameraSpaceRow && position > itemsPerRow) {
+            localPosition--;
+        }
+        if (hasCameraTile) {
+            localPosition--;
+        }
+        return localPosition == 0;
     }
 }

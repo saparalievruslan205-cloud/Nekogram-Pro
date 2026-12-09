@@ -8,18 +8,29 @@ import android.text.TextUtils;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
+import android.view.accessibility.AccessibilityEvent;
 import android.widget.FrameLayout;
+import android.widget.LinearLayout;
 import android.widget.TextView;
+
+import androidx.annotation.Nullable;
 
 import org.telegram.messenger.AccountInstance;
 import org.telegram.messenger.AndroidUtilities;
+import org.telegram.messenger.DocumentObject;
 import org.telegram.messenger.Emoji;
+import org.telegram.messenger.FileLoader;
 import org.telegram.messenger.FileLog;
+import org.telegram.messenger.ImageLocation;
 import org.telegram.messenger.LocaleController;
+import org.telegram.messenger.MediaDataController;
+import org.telegram.messenger.MessageObject;
 import org.telegram.messenger.NotificationCenter;
 import org.telegram.messenger.R;
+import org.telegram.messenger.SvgHelper;
 import org.telegram.messenger.UserConfig;
 import org.telegram.messenger.UserObject;
+import org.telegram.messenger.WebFile;
 import org.telegram.tgnet.TLRPC;
 import org.telegram.ui.ActionBar.AlertDialog;
 import org.telegram.ui.ActionBar.BaseFragment;
@@ -40,6 +51,7 @@ public final class ActionConfirmHelper {
 
     public static final boolean DEFAULT_ASK_BEFORE_CALL = true;
     public static final boolean DEFAULT_CONFIRM_AV_MESSAGE = false;
+    public static final boolean DEFAULT_CONFIRM_MEDIA_WITHOUT_PREVIEW = true;
     public static final boolean DEFAULT_CONFIRM_SEND_STICKER = false;
     public static final boolean DEFAULT_CONFIRM_SEND_GIF = false;
     public static final boolean DEFAULT_CONFIRM_CLEAR_OR_DELETE_CHAT = true;
@@ -55,6 +67,52 @@ public final class ActionConfirmHelper {
         return askBeforeCall && !alreadyConfirmed;
     }
 
+    /**
+     * Determines whether sending a sticker requires a confirmation dialog.
+     * When {@code confirmWithoutPreview} is enabled and the preview is not ready, confirmation is
+     * required even for scheduled or silent sends because the user cannot see what they tapped.
+     */
+    public static boolean shouldConfirmStickerSend(
+            boolean alwaysConfirm,
+            boolean confirmWithoutPreview,
+            boolean previewReady,
+            boolean fromUserTap,
+            boolean alreadyConfirmed,
+            int scheduleDate,
+            boolean silent
+    ) {
+        if (!fromUserTap || alreadyConfirmed) {
+            return false;
+        }
+        if (confirmWithoutPreview && !previewReady) {
+            return true;
+        }
+        return alwaysConfirm && scheduleDate == 0 && !silent;
+    }
+
+    /**
+     * Determines whether sending a GIF requires a confirmation dialog.
+     * Matches {@link #shouldConfirmStickerSend}: missing-preview protection applies even for
+     * scheduled or silent sends.
+     */
+    public static boolean shouldConfirmGifSend(
+            boolean alwaysConfirm,
+            boolean confirmWithoutPreview,
+            boolean previewReady,
+            boolean fromUserTap,
+            boolean alreadyConfirmed,
+            int scheduleDate,
+            boolean silent
+    ) {
+        if (!fromUserTap || alreadyConfirmed) {
+            return false;
+        }
+        if (confirmWithoutPreview && !previewReady) {
+            return true;
+        }
+        return alwaysConfirm && scheduleDate == 0 && !silent;
+    }
+
     public static boolean shouldConfirmSingleTapSticker(
             boolean confirmSendSticker,
             boolean fromSingleTap,
@@ -62,7 +120,7 @@ public final class ActionConfirmHelper {
             int scheduleDate,
             boolean silent
     ) {
-        return confirmSendSticker && fromSingleTap && !alreadyConfirmed && scheduleDate == 0 && !silent;
+        return shouldConfirmStickerSend(confirmSendSticker, false, true, fromSingleTap, alreadyConfirmed, scheduleDate, silent);
     }
 
     public static boolean shouldConfirmSingleTapGif(
@@ -72,7 +130,7 @@ public final class ActionConfirmHelper {
             int scheduleDate,
             boolean silent
     ) {
-        return confirmSendGif && fromSingleTap && !alreadyConfirmed && scheduleDate == 0 && !silent;
+        return shouldConfirmGifSend(confirmSendGif, false, true, fromSingleTap, alreadyConfirmed, scheduleDate, silent);
     }
 
     public static boolean shouldDelayDestructiveChatAction(boolean confirmClearOrDeleteChat) {
@@ -252,7 +310,9 @@ public final class ActionConfirmHelper {
                 .setPositiveButton(LocaleController.getString(R.string.Call), (dialogInterface, which) -> onConfirmed.run())
                 .setNegativeButton(LocaleController.getString(R.string.Cancel), null)
                 .create();
-        showDialogSafely(activity, fragment, dialog);
+        if (!showDialogSafely(activity, fragment, dialog) && !isActiveConfirmDialogShowing()) {
+            onConfirmed.run();
+        }
     }
 
     public static void confirmSendSticker(
@@ -261,14 +321,27 @@ public final class ActionConfirmHelper {
             Theme.ResourcesProvider resourcesProvider,
             Runnable onConfirmed
     ) {
-        showSimpleSendConfirm(
-                context,
-                fragment,
-                resourcesProvider,
-                LocaleController.getString(R.string.ProConfirmSendStickerTitle),
-                LocaleController.getString(R.string.ProConfirmSendStickerMessage),
-                onConfirmed
+        confirmSendSticker(context, fragment, resourcesProvider, null, null, false, onConfirmed);
+    }
+
+    public static void confirmSendSticker(
+            Context context,
+            BaseFragment fragment,
+            Theme.ResourcesProvider resourcesProvider,
+            @Nullable TLRPC.Document sticker,
+            @Nullable Object parentObject,
+            boolean missingPreview,
+            Runnable onConfirmed
+    ) {
+        CharSequence title = LocaleController.getString(R.string.ProConfirmSendStickerTitle);
+        CharSequence message = LocaleController.getString(
+                missingPreview ? R.string.ProConfirmSendStickerNoPreviewMessage : R.string.ProConfirmSendStickerMessage
         );
+        if (sticker == null) {
+            showSimpleSendConfirm(context, fragment, resourcesProvider, title, message, onConfirmed);
+            return;
+        }
+        showMediaSendConfirm(context, fragment, resourcesProvider, title, message, sticker, parentObject, false, onConfirmed);
     }
 
     public static void confirmSendGif(
@@ -277,14 +350,241 @@ public final class ActionConfirmHelper {
             Theme.ResourcesProvider resourcesProvider,
             Runnable onConfirmed
     ) {
-        showSimpleSendConfirm(
-                context,
-                fragment,
-                resourcesProvider,
-                LocaleController.getString(R.string.ProConfirmSendGifTitle),
-                LocaleController.getString(R.string.ProConfirmSendGifMessage),
-                onConfirmed
+        confirmSendGif(context, fragment, resourcesProvider, null, null, false, onConfirmed);
+    }
+
+    public static void confirmSendGif(
+            Context context,
+            BaseFragment fragment,
+            Theme.ResourcesProvider resourcesProvider,
+            @Nullable Object gif,
+            @Nullable Object parentObject,
+            boolean missingPreview,
+            Runnable onConfirmed
+    ) {
+        CharSequence title = LocaleController.getString(R.string.ProConfirmSendGifTitle);
+        CharSequence message = LocaleController.getString(
+                missingPreview ? R.string.ProConfirmSendGifNoPreviewMessage : R.string.ProConfirmSendGifMessage
         );
+        if (gif == null) {
+            showSimpleSendConfirm(context, fragment, resourcesProvider, title, message, onConfirmed);
+            return;
+        }
+        showMediaSendConfirm(context, fragment, resourcesProvider, title, message, gif, parentObject, true, onConfirmed);
+    }
+
+    private static void showMediaSendConfirm(
+            Context context,
+            BaseFragment fragment,
+            Theme.ResourcesProvider resourcesProvider,
+            CharSequence title,
+            CharSequence message,
+            Object media,
+            @Nullable Object parentObject,
+            boolean isGif,
+            Runnable onConfirmed
+    ) {
+        if (context == null || onConfirmed == null) {
+            return;
+        }
+        Activity activity = AndroidUtilities.findActivity(context);
+        if (activity != null && !isActivityAlive(activity)) {
+            return;
+        }
+        if (isActiveConfirmDialogShowing()) {
+            return;
+        }
+
+        int account = fragment != null ? fragment.getCurrentAccount() : UserConfig.selectedAccount;
+        LinearLayout content = new LinearLayout(context);
+        content.setOrientation(LinearLayout.VERTICAL);
+        content.setGravity(Gravity.CENTER_HORIZONTAL);
+        content.setPadding(AndroidUtilities.dp(24), AndroidUtilities.dp(8), AndroidUtilities.dp(24), AndroidUtilities.dp(4));
+
+        FrameLayout previewFrame = new FrameLayout(context);
+        int previewSizeDp = 140;
+
+        TextView emojiFallbackView = new TextView(context);
+        emojiFallbackView.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 44);
+        emojiFallbackView.setGravity(Gravity.CENTER);
+        ThemeBind.textColor(emojiFallbackView, Theme.key_dialogTextBlack, resourcesProvider);
+        String fallbackEmoji = extractStickerEmoji(media, account);
+        if (!TextUtils.isEmpty(fallbackEmoji)) {
+            emojiFallbackView.setText(Emoji.replaceEmoji(fallbackEmoji, emojiFallbackView.getPaint().getFontMetricsInt(), false));
+        } else if (isGif) {
+            emojiFallbackView.setText("GIF");
+            emojiFallbackView.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 20);
+            emojiFallbackView.setTypeface(AndroidUtilities.bold());
+            ThemeBind.textColor(emojiFallbackView, Theme.key_dialogTextGray3, resourcesProvider);
+        }
+        previewFrame.addView(emojiFallbackView, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT, Gravity.CENTER));
+
+        BackupImageView previewImageView = new BackupImageView(context);
+        previewImageView.setAspectFit(true);
+        previewImageView.setLayerNum(7);
+        if (isGif) {
+            previewImageView.setRoundRadius(AndroidUtilities.dp(10));
+        }
+        previewImageView.getImageReceiver().setDelegate((imageReceiver, set, thumb, memCache) -> {
+            if (MediaPreviewState.isPreviewReady(imageReceiver)) {
+                emojiFallbackView.setVisibility(View.GONE);
+            }
+        });
+        bindPreviewMedia(previewImageView, media, parentObject, isGif);
+        if (MediaPreviewState.isPreviewReady(previewImageView.getImageReceiver())) {
+            emojiFallbackView.setVisibility(View.GONE);
+        }
+        previewFrame.addView(previewImageView, LayoutHelper.createFrame(previewSizeDp, previewSizeDp, Gravity.CENTER));
+        content.addView(previewFrame, LayoutHelper.createLinear(previewSizeDp, previewSizeDp, Gravity.CENTER_HORIZONTAL, 0, 8, 0, 8));
+
+        if (!isGif) {
+            String packTitle = extractStickerPackTitle(media, parentObject, account);
+            if (!TextUtils.isEmpty(packTitle)) {
+                TextView packView = new TextView(context);
+                packView.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 13);
+                packView.setGravity(Gravity.CENTER);
+                packView.setMaxLines(1);
+                packView.setEllipsize(TextUtils.TruncateAt.END);
+                ThemeBind.textColor(packView, Theme.key_dialogTextGray3, resourcesProvider);
+                packView.setText(packTitle);
+                content.addView(packView, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, Gravity.CENTER_HORIZONTAL, 0, 0, 0, 6));
+            }
+        }
+
+        TextView messageView = new TextView(context);
+        messageView.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 15);
+        messageView.setGravity(Gravity.CENTER);
+        ThemeBind.textColor(messageView, Theme.key_dialogTextBlack, resourcesProvider);
+        messageView.setText(message);
+        content.addView(messageView, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, Gravity.CENTER_HORIZONTAL, 0, 2, 0, 4));
+
+        AlertDialog dialog = new AlertDialog.Builder(context, resourcesProvider)
+                .setTitle(title)
+                .setView(content)
+                .setPositiveButton(LocaleController.getString(R.string.ProConfirmSendAction), (dialogInterface, which) -> onConfirmed.run())
+                .setNegativeButton(LocaleController.getString(R.string.Cancel), null)
+                .create();
+        showDialogSafely(activity, fragment, dialog);
+    }
+
+    private static void bindPreviewMedia(
+            BackupImageView imageView,
+            Object media,
+            @Nullable Object parentObject,
+            boolean isGif
+    ) {
+        TLRPC.Document document = null;
+        TLRPC.BotInlineResult inlineResult = null;
+        if (media instanceof TLRPC.Document) {
+            document = (TLRPC.Document) media;
+        } else if (media instanceof TLRPC.BotInlineResult) {
+            inlineResult = (TLRPC.BotInlineResult) media;
+            document = inlineResult.document;
+        }
+
+        if (isGif) {
+            imageView.getImageReceiver().setAllowStartAnimation(true);
+            if (document != null) {
+                TLRPC.PhotoSize photoThumb = FileLoader.getClosestPhotoSizeWithSize(document.thumbs, 320);
+                TLRPC.VideoSize videoThumb = MessageObject.getDocumentVideoThumb(document);
+                if (videoThumb != null) {
+                    imageView.setImage(
+                            ImageLocation.getForDocument(videoThumb, document), "140_140",
+                            ImageLocation.getForDocument(photoThumb, document), "140_140",
+                            null, null, null, 0L, 1, parentObject
+                    );
+                } else {
+                    imageView.setImage(
+                            ImageLocation.getForDocument(document), "140_140",
+                            ImageLocation.getForDocument(photoThumb, document), "140_140",
+                            null, document.size, 0, parentObject
+                    );
+                }
+            } else if (inlineResult != null && inlineResult.content != null) {
+                WebFile webFile = WebFile.createWithWebDocument(inlineResult.content);
+                WebFile thumbWebFile = inlineResult.thumb != null ? WebFile.createWithWebDocument(inlineResult.thumb) : null;
+                imageView.setImage(
+                        ImageLocation.getForWebFile(webFile), "140_140",
+                        thumbWebFile != null ? ImageLocation.getForWebFile(thumbWebFile) : null, "140_140",
+                        null, 0L, 1, parentObject
+                );
+            }
+            imageView.getImageReceiver().startAnimation();
+        } else if (document != null) {
+            TLRPC.PhotoSize thumb = FileLoader.getClosestPhotoSizeWithSize(document.thumbs, 90);
+            SvgHelper.SvgDrawable svgThumb = DocumentObject.getSvgThumb(document, Theme.key_windowBackgroundGray, 0.5f);
+            if (MessageObject.isAnimatedStickerDocument(document, true) || MessageObject.isVideoSticker(document)) {
+                imageView.setImage(
+                        ImageLocation.getForDocument(document), "140_140",
+                        ImageLocation.getForDocument(thumb, document), null,
+                        svgThumb, parentObject
+                );
+            } else {
+                imageView.setImage(
+                        ImageLocation.getForDocument(document), "140_140",
+                        ImageLocation.getForDocument(thumb, document), null,
+                        "webp", document.size, 1, parentObject
+                );
+            }
+        }
+    }
+
+    @Nullable
+    private static String extractStickerEmoji(Object media, int account) {
+        TLRPC.Document document = media instanceof TLRPC.Document
+                ? (TLRPC.Document) media
+                : (media instanceof TLRPC.BotInlineResult ? ((TLRPC.BotInlineResult) media).document : null);
+        if (document == null) {
+            return null;
+        }
+        String emoticon = MessageObject.findAnimatedEmojiEmoticon(document, null);
+        if (!TextUtils.isEmpty(emoticon)) {
+            return emoticon;
+        }
+        if (document.attributes != null) {
+            for (int i = 0; i < document.attributes.size(); i++) {
+                TLRPC.DocumentAttribute attr = document.attributes.get(i);
+                if (attr instanceof TLRPC.TL_documentAttributeSticker && !TextUtils.isEmpty(attr.alt)) {
+                    return attr.alt;
+                }
+            }
+        }
+        try {
+            return MediaDataController.getInstance(account).getEmojiForSticker(document.id);
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
+    @Nullable
+    private static String extractStickerPackTitle(Object media, @Nullable Object parentObject, int account) {
+        if (parentObject instanceof TLRPC.TL_messages_stickerSet) {
+            TLRPC.TL_messages_stickerSet set = (TLRPC.TL_messages_stickerSet) parentObject;
+            if (set.set != null && !TextUtils.isEmpty(set.set.title)) {
+                return set.set.title;
+            }
+        } else if (parentObject instanceof TLRPC.StickerSetCovered) {
+            TLRPC.StickerSetCovered covered = (TLRPC.StickerSetCovered) parentObject;
+            if (covered.set != null && !TextUtils.isEmpty(covered.set.title)) {
+                return covered.set.title;
+            }
+        }
+        TLRPC.Document document = media instanceof TLRPC.Document
+                ? (TLRPC.Document) media
+                : (media instanceof TLRPC.BotInlineResult ? ((TLRPC.BotInlineResult) media).document : null);
+        if (document != null) {
+            long setId = MessageObject.getStickerSetId(document);
+            if (setId != 0) {
+                try {
+                    TLRPC.TL_messages_stickerSet set = MediaDataController.getInstance(account).getStickerSetById(setId);
+                    if (set != null && set.set != null && !TextUtils.isEmpty(set.set.title)) {
+                        return set.set.title;
+                    }
+                } catch (Throwable ignored) {
+                }
+            }
+        }
+        return null;
     }
 
     private static void showSimpleSendConfirm(
@@ -408,14 +708,22 @@ public final class ActionConfirmHelper {
         }
 
         private void unlock() {
+            if (cancelled || dialog == null || !dialog.isShowing()) {
+                cancel();
+                return;
+            }
             unlocked = true;
             AndroidUtilities.cancelRunOnUIThread(tickRunnable);
             if (button != null) {
                 button.removeOnAttachStateChangeListener(detachListener);
                 button.setEnabled(true);
                 button.setClickable(true);
+                button.setFocusable(true);
+                button.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_YES);
                 button.setAlpha(1.0f);
                 button.setText(baseText);
+                button.setContentDescription(baseText);
+                button.sendAccessibilityEvent(AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED);
             }
         }
 
@@ -440,18 +748,22 @@ public final class ActionConfirmHelper {
         return Build.VERSION.SDK_INT < Build.VERSION_CODES.JELLY_BEAN_MR1 || !activity.isDestroyed();
     }
 
-    private static void showDialogSafely(Activity activity, BaseFragment fragment, AlertDialog dialog) {
+    private static boolean showDialogSafely(Activity activity, BaseFragment fragment, AlertDialog dialog) {
         try {
             if (fragment != null && fragment.getParentActivity() != null && (activity == null || fragment.getParentActivity() == activity)) {
                 if (fragment.showDialog(dialog) != null) {
                     activeConfirmDialogRef = new WeakReference<>(dialog);
+                    return true;
                 }
+                return false;
             } else if (activity == null || isActivityAlive(activity)) {
                 dialog.show();
                 activeConfirmDialogRef = new WeakReference<>(dialog);
+                return true;
             }
         } catch (Exception e) {
             FileLog.e(e);
         }
+        return false;
     }
 }

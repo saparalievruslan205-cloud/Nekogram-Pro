@@ -29,6 +29,8 @@ import androidx.recyclerview.widget.GridLayoutManager;
 import androidx.recyclerview.widget.LinearLayoutManager;
 import androidx.recyclerview.widget.RecyclerView;
 
+import tw.nekomimi.nekogram.helpers.MediaPreviewState;
+
 import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.ChatObject;
 import org.telegram.messenger.FileLoader;
@@ -630,6 +632,7 @@ public class MentionsContainerView extends FrameLayout implements NotificationCe
                 TLRPC.TL_document document = (TLRPC.TL_document) object;
                 Object parent = getAdapter().getItemParent(position);
                 String query = MessageObject.findAnimatedEmojiEmoticon(document);
+                MediaPreviewState.recordStickerTap(document, MediaPreviewState.isViewPreviewReady(view));
                 delegate.onStickerSelected(document, query, parent);
             } else if (object instanceof TLRPC.Chat) {
                 TLRPC.Chat chat = (TLRPC.Chat) object;

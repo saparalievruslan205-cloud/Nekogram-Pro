@@ -28,6 +28,8 @@ import android.graphics.Rect;
 import android.graphics.RectF;
 import android.graphics.drawable.Drawable;
 import android.net.Uri;
+
+import tw.nekomimi.nekogram.helpers.MediaPreviewState;
 import android.os.Parcelable;
 import android.text.Editable;
 import android.text.InputType;
@@ -1188,6 +1190,7 @@ public class StickersAlert extends BottomSheet implements NotificationCenter.Not
                 hidePreview();
                 selectedStickerPath = null;
             } else {
+                MediaPreviewState.recordStickerTap(selectedSticker, MediaPreviewState.isViewPreviewReady(stickerImageView));
                 delegate.onStickerSelected(selectedSticker, null, stickerSet, null, clearsInputField, true, 0, 0);
                 dismiss();
             }
