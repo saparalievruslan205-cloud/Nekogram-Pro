@@ -78,11 +78,15 @@ public class NekoChatSettingsActivity extends BaseNekoSettingsActivity {
     private final int unmuteVideosWithVolumeButtonsRow = rowId++;
     private final int autoPauseVideoRow = rowId++;
     private final int rememberMediaPositionRow = rowId++;
-    private final int preferOriginalQualityRow = rowId++;
     private final int cameraInVideoMessagesRow = rowId++;
     private final int roundVideoQualityRow = rowId++;
 
+    private final int sendMaxMediaQualityRow = rowId++;
+    private final int sendMaxMediaQualityWifiOnlyRow = rowId++;
+    private final int preferOriginalQualityRow = rowId++;
+
     private final int askBeforeCallRow = rowId++;
+    private final int confirmMediaWithoutPreviewRow = rowId++;
     private final int confirmSendStickerRow = rowId++;
     private final int confirmSendGifRow = rowId++;
     private final int confirmAVRow = rowId++;
@@ -159,7 +163,6 @@ public class NekoChatSettingsActivity extends BaseNekoSettingsActivity {
         items.add(UItem.asCheck(unmuteVideosWithVolumeButtonsRow, LocaleController.getString(R.string.UnmuteVideosWithVolumeButtons)).slug("unmuteVideosWithVolumeButtons").setChecked(NekoConfig.unmuteVideosWithVolumeButtons));
         items.add(UItem.asCheck(autoPauseVideoRow, LocaleController.getString(R.string.AutoPauseVideo), LocaleController.getString(R.string.AutoPauseVideoAbout)).slug("autoPauseVideo").setChecked(NekoConfig.autoPauseVideo));
         items.add(UItem.asCheck(rememberMediaPositionRow, LocaleController.getString(R.string.ProResumePlaybackTitle), LocaleController.getString(R.string.ProResumePlaybackDesc)).slug("rememberMediaPosition").setChecked(MediaPlaybackResumeStore.getInstance().isEnabled()));
-        items.add(UItem.asCheck(preferOriginalQualityRow, LocaleController.getString(R.string.PreferOriginalQuality), LocaleController.getString(R.string.PreferOriginalQualityDesc)).slug("preferOriginalQuality").setChecked(NekoConfig.preferOriginalQuality));
         items.add(TextSettingsCellFactory.of(cameraInVideoMessagesRow, LocaleController.getString(R.string.CameraInVideoMessages), switch (NekoConfig.cameraInVideoMessages) {
             case NekoConfig.CAMERA_ASK -> LocaleController.getString(R.string.AskCamera);
             case NekoConfig.CAMERA_REAR -> LocaleController.getString(R.string.RearCamera);
@@ -168,8 +171,17 @@ public class NekoChatSettingsActivity extends BaseNekoSettingsActivity {
         items.add(UItem.asCheck(roundVideoQualityRow, LocaleController.getString(R.string.ProRoundVideoQualityTitle), LocaleController.getString(R.string.ProRoundVideoQualityDesc)).slug("roundVideoQuality").setChecked(RoundVideoQualityConfig.isEnabled()));
         items.add(UItem.asShadow(null));
 
+        items.add(UItem.asHeader(LocaleController.getString(R.string.ProMediaQualitySectionHeader)));
+        items.add(UItem.asCheck(sendMaxMediaQualityRow, LocaleController.getString(R.string.ProSendMaxMediaQuality), LocaleController.getString(R.string.ProSendMaxMediaQualityDesc)).slug("sendMaxMediaQuality").setChecked(NekoConfig.sendMaxMediaQuality));
+        if (NekoConfig.sendMaxMediaQuality) {
+            items.add(UItem.asCheck(sendMaxMediaQualityWifiOnlyRow, LocaleController.getString(R.string.ProSendMaxMediaQualityWifiOnly), LocaleController.getString(R.string.ProSendMaxMediaQualityWifiOnlyDesc)).slug("sendMaxMediaQualityWifiOnly").setChecked(NekoConfig.sendMaxMediaQualityWifiOnly));
+        }
+        items.add(UItem.asCheck(preferOriginalQualityRow, LocaleController.getString(R.string.ProWatchVideoOriginalQuality), LocaleController.getString(R.string.ProWatchVideoOriginalQualityDesc)).slug("preferOriginalQuality").setChecked(NekoConfig.preferOriginalQuality));
+        items.add(UItem.asShadow(null));
+
         items.add(UItem.asHeader(LocaleController.getString(R.string.ProConfirmSectionHeader)));
         items.add(UItem.asCheck(askBeforeCallRow, LocaleController.getString(R.string.AskBeforeCalling)).slug("confirmCall").setChecked(NekoConfig.askBeforeCall));
+        items.add(UItem.asCheck(confirmMediaWithoutPreviewRow, LocaleController.getString(R.string.ProConfirmMediaWithoutPreview), LocaleController.getString(R.string.ProConfirmMediaWithoutPreviewDesc)).slug("confirmMediaWithoutPreview").setChecked(NekoConfig.confirmMediaWithoutPreview));
         items.add(UItem.asCheck(confirmSendStickerRow, LocaleController.getString(R.string.ProConfirmSendSticker)).slug("confirmSendSticker").setChecked(NekoConfig.confirmSendSticker));
         items.add(UItem.asCheck(confirmSendGifRow, LocaleController.getString(R.string.ProConfirmSendGif)).slug("confirmSendGif").setChecked(NekoConfig.confirmSendGif));
         items.add(UItem.asCheck(confirmAVRow, LocaleController.getString(R.string.ConfirmAVMessage)).slug("confirmAV").setChecked(NekoConfig.confirmAVMessage));
@@ -223,6 +235,12 @@ public class NekoChatSettingsActivity extends BaseNekoSettingsActivity {
             item.setChecked(NekoConfig.askBeforeCall);
             if (view instanceof TextCheckCell) {
                 ((TextCheckCell) view).setChecked(NekoConfig.askBeforeCall);
+            }
+        } else if (id == confirmMediaWithoutPreviewRow) {
+            NekoConfig.toggleConfirmMediaWithoutPreview();
+            item.setChecked(NekoConfig.confirmMediaWithoutPreview);
+            if (view instanceof TextCheckCell) {
+                ((TextCheckCell) view).setChecked(NekoConfig.confirmMediaWithoutPreview);
             }
         } else if (id == confirmSendStickerRow) {
             NekoConfig.toggleConfirmSendSticker();
@@ -493,8 +511,19 @@ public class NekoChatSettingsActivity extends BaseNekoSettingsActivity {
             });
         } else if (id == cfCredentialsRow) {
             WhisperHelper.showCfCredentialsDialog(this);
+        } else if (id == sendMaxMediaQualityRow) {
+            NekoConfig.toggleSendMaxMediaQuality();
+            item.setChecked(NekoConfig.sendMaxMediaQuality);
+            listView.adapter.update(true);
+        } else if (id == sendMaxMediaQualityWifiOnlyRow) {
+            NekoConfig.toggleSendMaxMediaQualityWifiOnly();
+            item.setChecked(NekoConfig.sendMaxMediaQualityWifiOnly);
+            if (view instanceof TextCheckCell) {
+                ((TextCheckCell) view).setChecked(NekoConfig.sendMaxMediaQualityWifiOnly);
+            }
         } else if (id == preferOriginalQualityRow) {
             NekoConfig.togglePreferOriginalQuality();
+            item.setChecked(NekoConfig.preferOriginalQuality);
             if (view instanceof TextCheckCell) {
                 ((TextCheckCell) view).setChecked(NekoConfig.preferOriginalQuality);
             }

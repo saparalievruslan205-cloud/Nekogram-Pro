@@ -22,6 +22,7 @@ import tw.nekomimi.nekogram.helpers.ActionConfirmHelper;
 import tw.nekomimi.nekogram.helpers.AnalyticsHelper;
 import tw.nekomimi.nekogram.helpers.AttachCameraPolicy;
 import tw.nekomimi.nekogram.helpers.LensHelper;
+import tw.nekomimi.nekogram.roundvideo.RoundVideoQualityConfig;
 import tw.nekomimi.nekogram.translator.Translator;
 import tw.nekomimi.nekogram.translator.TranslatorApps;
 
@@ -87,6 +88,7 @@ public class NekoConfig {
     public static boolean bottomFilterTabs = false;
     public static boolean confirmAVMessage = ActionConfirmHelper.DEFAULT_CONFIRM_AV_MESSAGE;
     public static boolean confirmClearOrDeleteChat = ActionConfirmHelper.DEFAULT_CONFIRM_CLEAR_OR_DELETE_CHAT;
+    public static boolean confirmMediaWithoutPreview = ActionConfirmHelper.DEFAULT_CONFIRM_MEDIA_WITHOUT_PREVIEW;
     public static boolean confirmSendGif = ActionConfirmHelper.DEFAULT_CONFIRM_SEND_GIF;
     public static boolean confirmSendSticker = ActionConfirmHelper.DEFAULT_CONFIRM_SEND_STICKER;
     public static boolean disableGreetingSticker = false;
@@ -123,6 +125,8 @@ public class NekoConfig {
     public static boolean preferOriginalQuality = false;
     public static boolean quickForward = false;
     public static boolean reducedColors = false;
+    public static boolean sendMaxMediaQuality = false;
+    public static boolean sendMaxMediaQualityWifiOnly = false;
     public static boolean shouldNOTTrustMe = false;
     public static boolean showAddToSavedMessages = true;
     public static boolean showCopyPhoto = false;
@@ -195,14 +199,21 @@ public class NekoConfig {
             bottomFilterTabs = preferences.getBoolean("bottomFilterTabs", false);
             confirmAVMessage = preferences.getBoolean("confirmAVMessage", ActionConfirmHelper.DEFAULT_CONFIRM_AV_MESSAGE);
             confirmClearOrDeleteChat = preferences.getBoolean("confirmClearOrDeleteChat", ActionConfirmHelper.DEFAULT_CONFIRM_CLEAR_OR_DELETE_CHAT);
+            confirmMediaWithoutPreview = preferences.getBoolean("confirmMediaWithoutPreview", ActionConfirmHelper.DEFAULT_CONFIRM_MEDIA_WITHOUT_PREVIEW);
             confirmSendGif = preferences.getBoolean("confirmSendGif", ActionConfirmHelper.DEFAULT_CONFIRM_SEND_GIF);
             confirmSendSticker = preferences.getBoolean("confirmSendSticker", ActionConfirmHelper.DEFAULT_CONFIRM_SEND_STICKER);
             disableGreetingSticker = preferences.getBoolean("disableGreetingSticker", false);
             boolean hasDisableInstantCamera = preferences.contains(AttachCameraPolicy.PREF_KEY_DISABLE_INSTANT_CAMERA);
+            boolean isExistingInstall = !hasDisableInstantCamera
+                    && (!preferences.getAll().isEmpty() || UserConfig.getActivatedAccountsCount() > 0);
             disableInstantCamera = AttachCameraPolicy.resolveDisableInstantCamera(
                     hasDisableInstantCamera,
-                    hasDisableInstantCamera && preferences.getBoolean(AttachCameraPolicy.PREF_KEY_DISABLE_INSTANT_CAMERA, AttachCameraPolicy.DEFAULT_DISABLE_INSTANT_CAMERA)
+                    hasDisableInstantCamera && preferences.getBoolean(AttachCameraPolicy.PREF_KEY_DISABLE_INSTANT_CAMERA, AttachCameraPolicy.DEFAULT_DISABLE_INSTANT_CAMERA),
+                    isExistingInstall
             );
+            if (!hasDisableInstantCamera) {
+                preferences.edit().putBoolean(AttachCameraPolicy.PREF_KEY_DISABLE_INSTANT_CAMERA, disableInstantCamera).apply();
+            }
             disableJumpToNextChannel = preferences.getBoolean("disableJumpToNextChannel", false);
             disableMarkdownByDefault = preferences.getBoolean("disableMarkdownByDefault", false);
             disableNumberRounding = preferences.getBoolean("disableNumberRounding", false);
@@ -235,6 +246,8 @@ public class NekoConfig {
             preferOriginalQuality = preferences.getBoolean("preferOriginalQuality", false);
             quickForward = preferences.getBoolean("quickForward", false);
             reducedColors = preferences.getBoolean("reducedColors", false);
+            sendMaxMediaQuality = preferences.getBoolean("sendMaxMediaQuality", false);
+            sendMaxMediaQualityWifiOnly = preferences.getBoolean("sendMaxMediaQualityWifiOnly", false);
             shouldNOTTrustMe = preferences.getBoolean("shouldNOTTrustMe", false);
             showAddToSavedMessages = preferences.getBoolean("showAddToSavedMessages", true);
             showCopyPhoto = preferences.getBoolean("showCopyPhoto", false);
@@ -330,6 +343,9 @@ public class NekoConfig {
         }
         if (preferences.contains("confirmClearOrDeleteChat")) {
             object.addProperty("confirmClearOrDeleteChat", preferences.getBoolean("confirmClearOrDeleteChat", ActionConfirmHelper.DEFAULT_CONFIRM_CLEAR_OR_DELETE_CHAT));
+        }
+        if (preferences.contains("confirmMediaWithoutPreview")) {
+            object.addProperty("confirmMediaWithoutPreview", preferences.getBoolean("confirmMediaWithoutPreview", ActionConfirmHelper.DEFAULT_CONFIRM_MEDIA_WITHOUT_PREVIEW));
         }
         if (preferences.contains("confirmSendGif")) {
             object.addProperty("confirmSendGif", preferences.getBoolean("confirmSendGif", ActionConfirmHelper.DEFAULT_CONFIRM_SEND_GIF));
@@ -442,6 +458,12 @@ public class NekoConfig {
         if (preferences.contains("reducedColors")) {
             object.addProperty("reducedColors", preferences.getBoolean("reducedColors", false));
         }
+        if (preferences.contains("sendMaxMediaQuality")) {
+            object.addProperty("sendMaxMediaQuality", preferences.getBoolean("sendMaxMediaQuality", false));
+        }
+        if (preferences.contains("sendMaxMediaQualityWifiOnly")) {
+            object.addProperty("sendMaxMediaQualityWifiOnly", preferences.getBoolean("sendMaxMediaQualityWifiOnly", false));
+        }
         if (preferences.contains("shouldNOTTrustMe")) {
             object.addProperty("shouldNOTTrustMe", preferences.getBoolean("shouldNOTTrustMe", false));
         }
@@ -530,6 +552,7 @@ public class NekoConfig {
             }
             object.add("restrictedLanguages", array);
         }
+        exportRoundVideoQualityConfig(object);
 
         return object.toString();
     }
@@ -599,6 +622,9 @@ public class NekoConfig {
         }
         if (object.has("confirmClearOrDeleteChat")) {
             editor.putBoolean("confirmClearOrDeleteChat", object.get("confirmClearOrDeleteChat").getAsBoolean());
+        }
+        if (object.has("confirmMediaWithoutPreview")) {
+            editor.putBoolean("confirmMediaWithoutPreview", object.get("confirmMediaWithoutPreview").getAsBoolean());
         }
         if (object.has("confirmSendGif")) {
             editor.putBoolean("confirmSendGif", object.get("confirmSendGif").getAsBoolean());
@@ -711,6 +737,12 @@ public class NekoConfig {
         if (object.has("reducedColors")) {
             editor.putBoolean("reducedColors", object.get("reducedColors").getAsBoolean());
         }
+        if (object.has("sendMaxMediaQuality")) {
+            editor.putBoolean("sendMaxMediaQuality", object.get("sendMaxMediaQuality").getAsBoolean());
+        }
+        if (object.has("sendMaxMediaQualityWifiOnly")) {
+            editor.putBoolean("sendMaxMediaQualityWifiOnly", object.get("sendMaxMediaQualityWifiOnly").getAsBoolean());
+        }
         if (object.has("shouldNOTTrustMe")) {
             editor.putBoolean("shouldNOTTrustMe", object.get("shouldNOTTrustMe").getAsBoolean());
         }
@@ -802,7 +834,68 @@ public class NekoConfig {
         }
 
         editor.apply();
+        importRoundVideoQualityConfig(object);
         loadConfig(true);
+    }
+
+    private static void exportRoundVideoQualityConfig(JsonObject root) {
+        if (ApplicationLoader.applicationContext == null) {
+            return;
+        }
+        SharedPreferences rvPrefs = ApplicationLoader.applicationContext.getSharedPreferences(RoundVideoQualityConfig.PREFS_NAME, Activity.MODE_PRIVATE);
+        JsonObject rvObject = new JsonObject();
+        if (rvPrefs.contains("enabled")) {
+            rvObject.addProperty("enabled", rvPrefs.getBoolean("enabled", true));
+        }
+        if (rvPrefs.contains("shader_enhancement")) {
+            rvObject.addProperty("shader_enhancement", rvPrefs.getBoolean("shader_enhancement", true));
+        }
+        if (rvPrefs.contains("low_light_adaptive_fps")) {
+            rvObject.addProperty("low_light_adaptive_fps", rvPrefs.getBoolean("low_light_adaptive_fps", true));
+        }
+        if (rvPrefs.contains("bt709_color_tags")) {
+            rvObject.addProperty("bt709_color_tags", rvPrefs.getBoolean("bt709_color_tags", false));
+        }
+        if (rvPrefs.contains("shader_strength")) {
+            rvObject.addProperty("shader_strength", rvPrefs.getFloat("shader_strength", 0.5f));
+        }
+        if (rvObject.size() > 0) {
+            root.add(RoundVideoQualityConfig.PREFS_NAME, rvObject);
+        }
+    }
+
+    private static void importRoundVideoQualityConfig(JsonObject root) {
+        if (ApplicationLoader.applicationContext == null || !root.has(RoundVideoQualityConfig.PREFS_NAME) || !root.get(RoundVideoQualityConfig.PREFS_NAME).isJsonObject()) {
+            return;
+        }
+        JsonObject rvObject = root.getAsJsonObject(RoundVideoQualityConfig.PREFS_NAME);
+        SharedPreferences rvPrefs = ApplicationLoader.applicationContext.getSharedPreferences(RoundVideoQualityConfig.PREFS_NAME, Activity.MODE_PRIVATE);
+        SharedPreferences.Editor rvEditor = rvPrefs.edit();
+        boolean changed = false;
+        if (rvObject.has("enabled")) {
+            rvEditor.putBoolean("enabled", rvObject.get("enabled").getAsBoolean());
+            changed = true;
+        }
+        if (rvObject.has("shader_enhancement")) {
+            rvEditor.putBoolean("shader_enhancement", rvObject.get("shader_enhancement").getAsBoolean());
+            changed = true;
+        }
+        if (rvObject.has("low_light_adaptive_fps")) {
+            rvEditor.putBoolean("low_light_adaptive_fps", rvObject.get("low_light_adaptive_fps").getAsBoolean());
+            changed = true;
+        }
+        if (rvObject.has("bt709_color_tags")) {
+            rvEditor.putBoolean("bt709_color_tags", rvObject.get("bt709_color_tags").getAsBoolean());
+            changed = true;
+        }
+        if (rvObject.has("shader_strength")) {
+            rvEditor.putFloat("shader_strength", rvObject.get("shader_strength").getAsFloat());
+            changed = true;
+        }
+        if (changed) {
+            rvEditor.apply();
+            RoundVideoQualityConfig.resetCacheForTesting();
+        }
     }
 
     public static void setCameraInVideoMessages(int value) {
@@ -908,6 +1001,11 @@ public class NekoConfig {
     public static void toggleConfirmClearOrDeleteChat() {
         confirmClearOrDeleteChat = !confirmClearOrDeleteChat;
         preferences.edit().putBoolean("confirmClearOrDeleteChat", confirmClearOrDeleteChat).apply();
+    }
+
+    public static void toggleConfirmMediaWithoutPreview() {
+        confirmMediaWithoutPreview = !confirmMediaWithoutPreview;
+        preferences.edit().putBoolean("confirmMediaWithoutPreview", confirmMediaWithoutPreview).apply();
     }
 
     public static void toggleConfirmSendGif() {
@@ -1092,6 +1190,16 @@ public class NekoConfig {
     public static void toggleReducedColors() {
         reducedColors = !reducedColors;
         preferences.edit().putBoolean("reducedColors", reducedColors).apply();
+    }
+
+    public static void toggleSendMaxMediaQuality() {
+        sendMaxMediaQuality = !sendMaxMediaQuality;
+        preferences.edit().putBoolean("sendMaxMediaQuality", sendMaxMediaQuality).apply();
+    }
+
+    public static void toggleSendMaxMediaQualityWifiOnly() {
+        sendMaxMediaQualityWifiOnly = !sendMaxMediaQualityWifiOnly;
+        preferences.edit().putBoolean("sendMaxMediaQualityWifiOnly", sendMaxMediaQualityWifiOnly).apply();
     }
 
     public static void toggleShouldNOTTrustMe() {

@@ -348,6 +348,7 @@ import tw.nekomimi.nekogram.helpers.LensHelper;
 import tw.nekomimi.nekogram.helpers.MessageHelper;
 import tw.nekomimi.nekogram.helpers.QrHelper;
 import tw.nekomimi.nekogram.helpers.WebpageHelper;
+import tw.nekomimi.nekogram.mediaquality.MediaQualityPolicy;
 import tw.nekomimi.nekogram.playback.MediaPlaybackResumeStore;
 import tw.nekomimi.nekogram.streaming.MediaStreamingProvider;
 import me.vkryl.android.animator.BoolAnimator;
@@ -9698,6 +9699,8 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
             @Override
             public void onSeekBarDrag(float progress) {
                 if (videoPlayer != null || photoViewerWebView != null && photoViewerWebView.isControllable()) {
+                    proResumePendingSeekMs = -1L;
+                    proResumeCompleted = false;
                     if (!inPreview && videoTimelineViewContainer.getVisibility() == View.VISIBLE) {
                         progress = videoTimelineView.getLeftProgress() + (videoTimelineView.getRightProgress() - videoTimelineView.getLeftProgress()) * progress;
                     }
@@ -9959,10 +9962,47 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
             videoEditedInfo.mediaEntities = editState.mediaEntities != null && !editState.mediaEntities.isEmpty() ? editState.mediaEntities : null;
         }
 
-        if (sendPhotoType != SELECT_TYPE_AVATAR && !muteVideo && (compressItem.getTag() == null || (videoEditedInfo.resultWidth == originalWidth && videoEditedInfo.resultHeight == originalHeight))) {
+        boolean maxQualitySending = MediaQualityPolicy.isMaxQualitySendingActive()
+                && sendPhotoType != SELECT_TYPE_AVATAR
+                && sendPhotoType != SELECT_TYPE_STICKER;
+        boolean hasVideoEdits = MediaQualityPolicy.hasVideoEdits(
+                startTime,
+                endTime,
+                videoEditedInfo.originalDuration,
+                muteVideo,
+                editState.cropState != null && !editState.cropState.isEmpty(),
+                editState.savedFilterState != null,
+                videoEditedInfo.paintPath != null,
+                videoEditedInfo.mediaEntities != null && !videoEditedInfo.mediaEntities.isEmpty()
+        );
+        if (selectedCompression == MediaQualityPolicy.COMPRESSION_ORIGINAL && sendPhotoType != SELECT_TYPE_AVATAR) {
             videoEditedInfo.resultWidth = originalWidth;
             videoEditedInfo.resultHeight = originalHeight;
-            videoEditedInfo.bitrate = muteVideo ? -1 : originalBitrate;
+            videoEditedInfo.originalBitrate = originalBitrate;
+            if (!hasVideoEdits) {
+                videoEditedInfo.bitrate = MediaQualityPolicy.COMPRESSION_ORIGINAL;
+            } else if (muteVideo) {
+                videoEditedInfo.bitrate = -1;
+            } else {
+                videoEditedInfo.bitrate = MediaQualityPolicy.maxQualityBitrate(
+                        originalWidth,
+                        originalHeight,
+                        originalBitrate,
+                        originalBitrate,
+                        true
+                );
+            }
+        } else if (maxQualitySending && muteVideo) {
+            videoEditedInfo.resultWidth = originalWidth;
+            videoEditedInfo.resultHeight = originalHeight;
+            videoEditedInfo.originalBitrate = originalBitrate;
+            videoEditedInfo.bitrate = -1;
+        } else if (sendPhotoType != SELECT_TYPE_AVATAR && !muteVideo && (compressItem.getTag() == null || (videoEditedInfo.resultWidth == originalWidth && videoEditedInfo.resultHeight == originalHeight))) {
+            videoEditedInfo.resultWidth = originalWidth;
+            videoEditedInfo.resultHeight = originalHeight;
+            videoEditedInfo.bitrate = muteVideo ? -1 : (maxQualitySending
+                    ? MediaQualityPolicy.maxQualityBitrate(originalWidth, originalHeight, originalBitrate, originalBitrate, true)
+                    : originalBitrate);
         } else {
             if (muteVideo || sendPhotoType == SELECT_TYPE_AVATAR) {
                 selectedCompression = 1;
@@ -10484,6 +10524,12 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
             return false;
         }
         if (photoViewerWebView != null && photoViewerWebView.isControllable()) {
+            return false;
+        }
+        if (!MediaPlaybackResumeStore.isEligible(messageObject)) {
+            return false;
+        }
+        if (MessagesController.getInstance(messageObject.currentAccount).isPeerNoForwards(messageObject.getDialogId())) {
             return false;
         }
         if (messageObject.isGif() || messageObject.isRoundVideo() || messageObject.isLivePhoto() || messageObject.isSponsored()) {
@@ -11094,13 +11140,15 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
             proResumePendingSeekMs = -1L;
             seekToProgressPending = currentMessageObject.forceSeekTo;
             currentMessageObject.forceSeekTo = -1;
-        } else if (!newPlayerCreated && playerInjected && proResumeEligible && proResumeKeyForCurrentVideo != null && videoPlayer != null && videoPlayer.getCurrentPosition() < MediaPlaybackResumeStore.MIN_SAVE_POSITION_MS && seekToProgressPending == 0f) {
+        } else if (!newPlayerCreated && playerInjected && proResumeEligible && proResumeKeyForCurrentVideo != null && videoPlayer != null && seekToProgressPending == 0f && seekToProgressPending2 <= 0f && videoByteOffset <= 0L) {
             long injectedDuration = videoPlayer.getDuration() != C.TIME_UNSET && videoPlayer.getDuration() > 0 ? videoPlayer.getDuration() : proMetaDurationMs;
-            long savedResumeMs = MediaPlaybackResumeStore.getInstance().getResumePositionMs(proResumeKeyForCurrentVideo, injectedDuration);
-            if (savedResumeMs > 0L) {
-                proResumePendingSeekMs = savedResumeMs;
-                if (videoPlayer.getPlaybackState() == ExoPlayer.STATE_READY) {
-                    applyProResumeSeekIfReady();
+            if (videoPlayer.getCurrentPosition() < MediaPlaybackResumeStore.minSavePositionMs(injectedDuration)) {
+                long savedResumeMs = MediaPlaybackResumeStore.getInstance().getResumePositionMs(proResumeKeyForCurrentVideo, injectedDuration);
+                if (savedResumeMs > 0L) {
+                    proResumePendingSeekMs = savedResumeMs;
+                    if (videoPlayer.getPlaybackState() == ExoPlayer.STATE_READY) {
+                        applyProResumeSeekIfReady();
+                    }
                 }
             }
         }
@@ -15392,7 +15440,7 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
                     }
                     if (sendPhotoType != SELECT_TYPE_NO_SELECT) {
                         processOpenVideo(currentPathObject, livePhotoVideoOffset, isMuted, start, end, compressQuality, livePhotoTimestampUs);
-                        if (isDocumentsPicker || compressQuality == -2) {
+                        if (isDocumentsPicker || (compressQuality == -2 && !MediaQualityPolicy.isMaxQualitySendingActive())) {
                             showVideoTimeline(false, animated);
                             videoAvatarTooltip.setVisibility(View.GONE);
                             cropItem.setVisibility(View.GONE);
@@ -22245,7 +22293,7 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
                     resultWidth = originalWidth = params[AnimatedFileInfo.PARAM_NUM_WIDTH];
                     resultHeight = originalHeight = params[AnimatedFileInfo.PARAM_NUM_HEIGHT];
                     updateCompressionsCount(originalWidth, originalHeight);
-                    selectedCompression = compressQuality == -1 ? selectCompression() : compressQuality;
+                    selectedCompression = compressQuality == -1 ? selectCompression(params[AnimatedFileInfo.PARAM_NUM_DURATION]) : compressQuality;
                     prepareRealEncoderBitrate();
                     isH264Video = MediaController.isH264Video(videoPath);
                 }
@@ -22294,6 +22342,34 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
     }
 
     private int selectCompression() {
+        return selectCompression((long) videoDuration);
+    }
+
+    private int selectCompression(long durationMs) {
+        if (MediaQualityPolicy.isMaxQualitySendingActive()
+                && sendPhotoType != SELECT_TYPE_AVATAR
+                && sendPhotoType != SELECT_TYPE_STICKER) {
+            long maxUploadSize = UserConfig.getInstance(currentAccount).isPremium()
+                    ? FileLoader.DEFAULT_MAX_FILE_SIZE_PREMIUM
+                    : FileLoader.DEFAULT_MAX_FILE_SIZE;
+            if (MediaQualityPolicy.canSendVideoWithoutReencode(
+                    true,
+                    false,
+                    false,
+                    originalSize,
+                    maxUploadSize,
+                    false
+            )) {
+                return MediaQualityPolicy.COMPRESSION_ORIGINAL;
+            }
+            return MediaQualityPolicy.selectHighestFittingCompression(
+                    compressionsCount,
+                    originalWidth,
+                    originalHeight,
+                    durationMs,
+                    maxUploadSize
+            );
+        }
         //1GB
         if (originalSize > 1024L * 1024L * 1000L) {
             return compressionsCount - 1;

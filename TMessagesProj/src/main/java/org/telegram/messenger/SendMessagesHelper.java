@@ -131,6 +131,7 @@ import java.util.zip.ZipEntry;
 import java.util.zip.ZipInputStream;
 
 import tw.nekomimi.nekogram.NekoConfig;
+import tw.nekomimi.nekogram.mediaquality.MediaQualityPolicy;
 
 public class SendMessagesHelper extends BaseController implements NotificationCenter.NotificationCenterDelegate {
 
@@ -8936,6 +8937,46 @@ public class SendMessagesHelper extends BaseController implements NotificationCe
                 newMedia.photo.access_hash = sentMedia.photo.access_hash;
             }
         } else if (sentMedia instanceof TLRPC.TL_messageMediaDocument && sentMedia.document != null && newMedia instanceof TLRPC.TL_messageMediaDocument && newMedia.document != null) {
+            if (BuildVars.LOGS_ENABLED) {
+                boolean isSentRound = MessageObject.isRoundVideoMessage(sentMessage);
+                boolean isSentVideo = MessageObject.isVideoMessage(sentMessage);
+                if (isSentRound || isSentVideo) {
+                    long localSize = -1L;
+                    if (!TextUtils.isEmpty(newMsg.attachPath)) {
+                        try {
+                            File localFile = new File(newMsg.attachPath);
+                            if (localFile.exists()) {
+                                localSize = localFile.length();
+                            }
+                        } catch (Throwable ignore) {
+                        }
+                    }
+                    int diagW = 0;
+                    int diagH = 0;
+                    double diagDurationSec = 0;
+                    for (int a = 0; a < sentMedia.document.attributes.size(); a++) {
+                        TLRPC.DocumentAttribute attr = sentMedia.document.attributes.get(a);
+                        if (attr instanceof TLRPC.TL_documentAttributeVideo) {
+                            diagW = attr.w;
+                            diagH = attr.h;
+                            diagDurationSec = attr.duration;
+                            break;
+                        }
+                    }
+                    int diagBitrate = newMsgObj.videoEditedInfo != null && newMsgObj.videoEditedInfo.bitrate > 0
+                            ? newMsgObj.videoEditedInfo.bitrate
+                            : (diagDurationSec > 0 ? (int) ((sentMedia.document.size * 8.0) / diagDurationSec) : 0);
+                    FileLog.d(MediaQualityPolicy.formatSentMediaDiagnostic(
+                            isSentRound,
+                            MediaQualityPolicy.isMaxQualitySendingActive(),
+                            localSize,
+                            sentMedia.document.size,
+                            diagW,
+                            diagH,
+                            diagBitrate
+                    ));
+                }
+            }
             if (sentMedia.ttl_seconds == 0 && (newMsgObj.videoEditedInfo == null || newMsgObj.videoEditedInfo.mediaEntities == null && TextUtils.isEmpty(newMsgObj.videoEditedInfo.paintPath) && newMsgObj.videoEditedInfo.cropState == null)) {
                 boolean isVideo = MessageObject.isVideoMessage(sentMessage);
                 if ((isVideo || MessageObject.isGifMessage(sentMessage)) && MessageObject.isGifDocument(sentMedia.document) == MessageObject.isGifDocument(newMedia.document)) {

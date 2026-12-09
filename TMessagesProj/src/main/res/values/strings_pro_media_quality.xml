@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="ProMediaQualitySectionHeader">Media quality</string>
+    <string name="ProSendMaxMediaQuality">Send media in maximum quality</string>
+    <string name="ProSendMaxMediaQualityDesc">Round videos, videos, and photos are sent normally with minimal compression. Files will be larger.</string>
+    <string name="ProSendMaxMediaQualityWifiOnly">Wi-Fi only</string>
+    <string name="ProSendMaxMediaQualityWifiOnlyDesc">Use standard compression on mobile data.</string>
+    <string name="ProWatchVideoOriginalQuality">Watch videos in original quality</string>
+    <string name="ProWatchVideoOriginalQualityDesc">Player opens the original version instead of a lighter copy. Uses more data.</string>
+</resources>

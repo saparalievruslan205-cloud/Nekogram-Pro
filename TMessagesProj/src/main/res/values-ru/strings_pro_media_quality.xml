@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="ProMediaQualitySectionHeader">Качество медиа</string>
+    <string name="ProSendMaxMediaQuality">Отправлять медиа в максимальном качестве</string>
+    <string name="ProSendMaxMediaQualityDesc">Кружки, видео и фото отправляются обычным способом, но с минимальным сжатием. Файлы будут больше.</string>
+    <string name="ProSendMaxMediaQualityWifiOnly">Только по Wi-Fi</string>
+    <string name="ProSendMaxMediaQualityWifiOnlyDesc">На мобильной сети используется стандартное сжатие.</string>
+    <string name="ProWatchVideoOriginalQuality">Смотреть видео в исходном качестве</string>
+    <string name="ProWatchVideoOriginalQualityDesc">Плеер сразу открывает оригинал, а не облегчённую версию. Расходует больше трафика.</string>
+</resources>
