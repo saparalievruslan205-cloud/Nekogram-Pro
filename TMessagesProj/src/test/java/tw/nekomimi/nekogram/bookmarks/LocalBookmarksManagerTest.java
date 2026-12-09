@@ -4,6 +4,9 @@ import android.app.Application;
 import android.content.Context;
 import android.content.SharedPreferences;
 
+import android.util.Base64;
+
+import org.json.JSONObject;
 import org.junit.After;
 import org.junit.Before;
 import org.junit.Test;
@@ -12,6 +15,7 @@ import org.robolectric.RobolectricTestRunner;
 import org.robolectric.RuntimeEnvironment;
 import org.robolectric.annotation.Config;
 import org.telegram.messenger.ApplicationLoader;
+import org.telegram.messenger.DialogObject;
 import org.telegram.messenger.MessageObject;
 import org.telegram.tgnet.TLRPC;
 
@@ -246,6 +250,96 @@ public class LocalBookmarksManagerTest {
 
         String truncated = LocalBookmarkEntry.normalizeAndTruncate("abcdefghij", 6);
         assertEquals("abcde…", truncated);
+    }
+
+    @Test
+    public void jsonRoundTripSupportsLegacyV1AndRichV2FieldsAndEnforcesThumbLimit() throws Exception {
+        // Legacy v1 JSON without any optional media fields
+        JSONObject legacy = new JSONObject();
+        legacy.put("account", 0);
+        legacy.put("dialogId", DIALOG_A);
+        legacy.put("topicId", 0L);
+        legacy.put("messageId", 77);
+        legacy.put("createdAt", 1_700_000_000_000L);
+        legacy.put("messageDate", 1_700_000_000);
+        legacy.put("senderName", "Alice");
+        legacy.put("previewText", "Legacy text");
+        legacy.put("contentType", "TEXT");
+
+        LocalBookmarkEntry fromLegacy = LocalBookmarkEntry.fromJson(legacy, 0);
+        assertNotNull(fromLegacy);
+        assertEquals(77, fromLegacy.messageId);
+        assertEquals("", fromLegacy.mediaKind);
+        assertEquals(0, fromLegacy.mediaW);
+        assertEquals(0, fromLegacy.durationSec);
+        assertEquals("", fromLegacy.strippedThumb);
+        assertFalse(fromLegacy.hasSpoiler);
+
+        // Rich v2 entry with all optional fields
+        byte[] smallThumb = new byte[]{1, 2, 3, 4, 5, 6, 7, 8};
+        String smallB64 = Base64.encodeToString(smallThumb, Base64.NO_WRAP);
+        LocalBookmarkEntry v2 = new LocalBookmarkEntry(
+                0, DIALOG_A, 0L, 88, 1_700_000_100_000L, 1_700_000_100,
+                "Bob", "Trip video", LocalBookmarkEntry.ContentType.MEDIA, "vacation",
+                LocalBookmarkEntry.KIND_VIDEO, 1920, 1080, 83,
+                "clip.mp4", 15_000_000L, "mp4", true, false, 99999L, 4, smallB64
+        );
+        JSONObject v2Json = v2.toJson();
+        LocalBookmarkEntry v2Parsed = LocalBookmarkEntry.fromJson(v2Json, 0);
+        assertNotNull(v2Parsed);
+        assertEquals(v2, v2Parsed);
+        assertEquals(LocalBookmarkEntry.KIND_VIDEO, v2Parsed.mediaKind);
+        assertEquals(1920, v2Parsed.mediaW);
+        assertEquals(1080, v2Parsed.mediaH);
+        assertEquals(83, v2Parsed.durationSec);
+        assertEquals("clip.mp4", v2Parsed.fileName);
+        assertEquals(15_000_000L, v2Parsed.fileSize);
+        assertEquals("mp4", v2Parsed.mimeExt);
+        assertTrue(v2Parsed.hasSpoiler);
+        assertEquals(99999L, v2Parsed.groupedId);
+        assertEquals(4, v2Parsed.albumCount);
+        assertEquals(smallB64, v2Parsed.strippedThumb);
+
+        // Oversized strippedThumb (> 2048 bytes) must be discarded
+        byte[] tooBig = new byte[LocalBookmarkEntry.MAX_STRIPPED_THUMB_BYTES + 100];
+        String bigB64 = Base64.encodeToString(tooBig, Base64.NO_WRAP);
+        LocalBookmarkEntry oversized = new LocalBookmarkEntry(
+                0, DIALOG_A, 0L, 89, 100L, 100,
+                "Bob", "Photo", LocalBookmarkEntry.ContentType.MEDIA, "",
+                LocalBookmarkEntry.KIND_PHOTO, 800, 600, 0,
+                "", 0L, "", false, false, 0L, 0, bigB64
+        );
+        assertEquals("", oversized.strippedThumb);
+    }
+
+    @Test
+    public void secretChatBookmarksRedactPreviewSenderFileNameAndThumb() {
+        long secretDialogId = DialogObject.makeEncryptedDialogId(42);
+        byte[] thumb = new byte[]{10, 20, 30, 40};
+        String thumbB64 = Base64.encodeToString(thumb, Base64.NO_WRAP);
+
+        LocalBookmarkEntry raw = new LocalBookmarkEntry(
+                0, secretDialogId, 0L, 501, 1_700_000_000_000L, 1_700_000_000,
+                "SecretContact", "Top secret text", LocalBookmarkEntry.ContentType.MEDIA, "my note",
+                LocalBookmarkEntry.KIND_PHOTO, 800, 600, 0,
+                "secret.jpg", 12345L, "jpg", false, false, 0L, 0, thumbB64
+        );
+
+        LocalBookmarkEntry stored = manager.addOrUpdate(raw);
+        assertEquals("", stored.previewText);
+        assertEquals("", stored.senderName);
+        assertEquals("", stored.fileName);
+        assertEquals("", stored.strippedThumb);
+        assertEquals(LocalBookmarkEntry.ContentType.MEDIA, stored.contentType);
+        assertEquals(501, stored.messageId);
+
+        // Verify persisted copy in SharedPreferences is also redacted
+        LocalBookmarksManager reloaded = LocalBookmarksManager.createForTesting(0, prefsAccount0);
+        LocalBookmarkEntry loaded = reloaded.getBookmark(secretDialogId, 0L, 501);
+        assertNotNull(loaded);
+        assertEquals("", loaded.previewText);
+        assertEquals("", loaded.senderName);
+        assertEquals("", loaded.strippedThumb);
     }
 
     private static LocalBookmarkEntry makeEntry(

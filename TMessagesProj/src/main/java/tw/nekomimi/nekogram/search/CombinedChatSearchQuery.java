@@ -111,6 +111,8 @@ public final class CombinedChatSearchQuery {
      */
     public boolean requiresClientFiltering() {
         return hasDateRange()
+                || hasMediaType()
+                || hasFromPeer()
                 || forwardedOnly
                 || CombinedChatSearchFilter.parseQuery(rawText, exactPhrase).hasExactPhrases();
     }

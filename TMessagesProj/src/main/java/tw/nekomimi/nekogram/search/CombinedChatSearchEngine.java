@@ -4,6 +4,8 @@ import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 
 import org.telegram.messenger.AndroidUtilities;
+import org.telegram.messenger.BuildVars;
+import org.telegram.messenger.FileLog;
 import org.telegram.messenger.MessageObject;
 import org.telegram.messenger.MessagesController;
 import org.telegram.messenger.MessagesStorage;
@@ -25,6 +27,7 @@ public final class CombinedChatSearchEngine {
 
     public static final int PAGE_SIZE = 50;
     public static final int MAX_AUTO_PAGES_PER_BURST = 6;
+    public static final int MAX_AUTO_PAGES_MEDIA = 20;
     public static final int LIST_TARGET_NEW_MATCHES = 12;
 
     public interface Listener {
@@ -37,6 +40,8 @@ public final class CombinedChatSearchEngine {
                 int matchedCount,
                 boolean endReached
         );
+        default void onCombinedSearchError(@NonNull String errorText) {
+        }
     }
 
     private final int currentAccount;
@@ -74,6 +79,9 @@ public final class CombinedChatSearchEngine {
     private int burstTargetNewMatches;
     private int burstNewMatches;
     private int burstPagesFetched;
+    private int attemptPagesFetched;
+    private boolean forceEmptyFilter;
+    private boolean dateToOffsetResolved;
     private int pendingJumpIndex = -1;
 
     public CombinedChatSearchEngine(int currentAccount, @Nullable Listener listener) {
@@ -156,6 +164,9 @@ public final class CombinedChatSearchEngine {
         burstTargetNewMatches = forList ? LIST_TARGET_NEW_MATCHES : 1;
         burstNewMatches = 0;
         burstPagesFetched = 0;
+        attemptPagesFetched = 0;
+        forceEmptyFilter = false;
+        dateToOffsetResolved = false;
         pendingJumpIndex = jumpToFirst ? 0 : -1;
 
         setLoading(true);
@@ -257,6 +268,9 @@ public final class CombinedChatSearchEngine {
         primaryEndReached = false;
         mergeEndReached = true;
         queryingMerge = false;
+        attemptPagesFetched = 0;
+        forceEmptyFilter = false;
+        dateToOffsetResolved = false;
         pendingJumpIndex = -1;
         setLoading(false);
     }
@@ -292,6 +306,8 @@ public final class CombinedChatSearchEngine {
         if (primaryEndReached && !queryingMerge && mergeDialogId != 0L && !mergeEndReached) {
             queryingMerge = true;
             nextOffsetId = 0;
+            dateToOffsetResolved = false;
+            attemptPagesFetched = 0;
         }
         if (isEndReached()) {
             finishBurst();
@@ -313,8 +329,10 @@ public final class CombinedChatSearchEngine {
         TLRPC.TL_messages_search req = new TLRPC.TL_messages_search();
         req.peer = peer;
         req.q = activeServerQuery;
-        req.filter = CombinedChatSearchFilter.toMessagesFilter(query.mediaType);
-        req.limit = PAGE_SIZE + 1;
+        req.filter = forceEmptyFilter
+                ? new TLRPC.TL_inputMessagesFilterEmpty()
+                : CombinedChatSearchFilter.toMessagesFilter(query.mediaType);
+        req.limit = PAGE_SIZE;
         req.offset_id = nextOffsetId;
         if (query.dateFromSec > 0) {
             req.min_date = Math.max(1, query.dateFromSec - 1);
@@ -353,6 +371,20 @@ public final class CombinedChatSearchEngine {
         final int sentOffsetId = req.offset_id;
         final boolean wasQueryingMerge = queryingMerge;
         final String highlightQuery = activeServerQuery;
+        final boolean usedFallbackEmpty = forceEmptyFilter;
+        final String filterName = req.filter != null ? req.filter.getClass().getSimpleName() : "null";
+
+        if (BuildVars.LOGS_ENABLED) {
+            FileLog.d("CombinedSearch req: dialogId=" + targetDialogId
+                    + " filter=" + filterName
+                    + " fallbackEmpty=" + usedFallbackEmpty
+                    + " q=\"" + req.q + "\""
+                    + " from_id=" + (req.from_id != null ? req.from_id.getClass().getSimpleName() + "(" + query.fromPeerId + ")" : "null")
+                    + " min_date=" + req.min_date
+                    + " max_date=" + req.max_date
+                    + " offset_id=" + req.offset_id
+                    + " limit=" + req.limit);
+        }
 
         reqId = ConnectionsManager.getInstance(currentAccount).sendRequest(req, (response, error) -> AndroidUtilities.runOnUIThread(() -> {
             if (requestGeneration != generation || !active || activeQuery == null) {
@@ -360,10 +392,36 @@ public final class CombinedChatSearchEngine {
             }
             reqId = 0;
             burstPagesFetched++;
+            attemptPagesFetched++;
 
             if (error != null || !(response instanceof TLRPC.messages_Messages)) {
+                String errText = error != null ? (error.code + ":" + error.text) : "INVALID_RESPONSE";
+                if (BuildVars.LOGS_ENABLED) {
+                    FileLog.d("CombinedSearch err: dialogId=" + targetDialogId
+                            + " filter=" + filterName
+                            + " error=" + errText
+                            + " attemptPages=" + attemptPagesFetched);
+                }
+                if (CombinedChatSearchFilter.shouldFallbackToEmptyFilterOnError(true, forceEmptyFilter, activeQuery, attemptPagesFetched)) {
+                    if (BuildVars.LOGS_ENABLED) {
+                        FileLog.d("CombinedSearch fallback: retrying with TL_inputMessagesFilterEmpty after server error");
+                    }
+                    forceEmptyFilter = true;
+                    nextOffsetId = 0;
+                    burstPagesFetched = 0;
+                    attemptPagesFetched = 0;
+                    dateToOffsetResolved = false;
+                    fetchNextPage();
+                    return;
+                }
                 markCurrentPeerEndReached();
                 finishBurst();
+                if (listener != null) {
+                    String displayError = (error != null && error.text != null && !error.text.isEmpty())
+                            ? error.text
+                            : errText;
+                    listener.onCombinedSearchError(displayError);
+                }
                 return;
             }
 
@@ -373,20 +431,38 @@ public final class CombinedChatSearchEngine {
             messagesController.putChats(res.chats, false);
 
             int rawCount = res.messages.size();
-            boolean pageEndReached = rawCount < req.limit;
-            int processCount = Math.min(rawCount, PAGE_SIZE);
+            int oldestRawDate = 0;
+            int newestRawDate = 0;
+            for (int i = 0; i < rawCount; i++) {
+                TLRPC.Message message = res.messages.get(i);
+                if (message != null && message.date > 0) {
+                    if (oldestRawDate == 0 || message.date < oldestRawDate) {
+                        oldestRawDate = message.date;
+                    }
+                    if (newestRawDate == 0 || message.date > newestRawDate) {
+                        newestRawDate = message.date;
+                    }
+                }
+            }
+
+            if (CombinedChatSearchFilter.didServerIgnoreMaxDate(newestRawDate, oldestRawDate, rawCount, activeQuery, dateToOffsetResolved)) {
+                if (BuildVars.LOGS_ENABLED) {
+                    FileLog.d("CombinedSearch dateBypass: server ignored max_date=" + activeQuery.dateToSec
+                            + " (rawCount=" + rawCount + " oldest=" + oldestRawDate + " newest=" + newestRawDate
+                            + "), resolving offset_id via messages.getHistory");
+                }
+                resolveDateToOffsetAndRetry(targetDialogId, peer, activeQuery.dateToSec + 1, requestGeneration);
+                return;
+            }
 
             int lastRawId = 0;
-            int oldestRawDate = 0;
-            for (int i = 0; i < processCount; i++) {
+            int matchedInPage = 0;
+            for (int i = 0; i < rawCount; i++) {
                 TLRPC.Message message = res.messages.get(i);
                 if (message == null) {
                     continue;
                 }
                 lastRawId = message.id;
-                if (message.date > 0 && (oldestRawDate == 0 || message.date < oldestRawDate)) {
-                    oldestRawDate = message.date;
-                }
                 if (message instanceof TLRPC.TL_messageEmpty || message.action instanceof TLRPC.TL_messageActionHistoryClear) {
                     continue;
                 }
@@ -402,13 +478,31 @@ public final class CombinedChatSearchEngine {
                     if (matchedKeys.add(key)) {
                         matchedMessages.add(msgObj);
                         burstNewMatches++;
+                        matchedInPage++;
                     }
                 }
             }
 
-            if (processCount == 0 || lastRawId == 0 || (sentOffsetId != 0 && lastRawId == sentOffsetId)) {
-                pageEndReached = true;
-            } else {
+            if (BuildVars.LOGS_ENABLED) {
+                FileLog.d("CombinedSearch res: dialogId=" + targetDialogId
+                        + " filter=" + filterName
+                        + " rawCount=" + rawCount
+                        + " oldestDate=" + oldestRawDate
+                        + " newestDate=" + newestRawDate
+                        + " matchedInPage=" + matchedInPage
+                        + " totalMatched=" + matchedMessages.size()
+                        + " lastRawId=" + lastRawId);
+            }
+
+            boolean isFullMessagesNotSlice = res instanceof TLRPC.TL_messages_messages;
+            boolean pageEndReached = CombinedChatSearchFilter.isPageEndReached(
+                    rawCount,
+                    PAGE_SIZE,
+                    isFullMessagesNotSlice,
+                    lastRawId,
+                    sentOffsetId
+            );
+            if (!pageEndReached) {
                 nextOffsetId = lastRawId;
             }
 
@@ -424,14 +518,17 @@ public final class CombinedChatSearchEngine {
                 if (!wasQueryingMerge && mergeDialogId != 0L && !mergeEndReached) {
                     queryingMerge = true;
                     nextOffsetId = 0;
+                    dateToOffsetResolved = false;
+                    attemptPagesFetched = 0;
                 }
             }
 
+            int maxAutoPages = CombinedChatSearchFilter.maxAutoPagesForQuery(activeQuery, forceEmptyFilter);
             boolean fetchAnother = CombinedChatSearchFilter.shouldAutoFetchNextPage(
                     burstNewMatches,
                     burstTargetNewMatches,
                     burstPagesFetched,
-                    MAX_AUTO_PAGES_PER_BURST,
+                    maxAutoPages,
                     isEndReached(),
                     oldestRawDate,
                     activeQuery
@@ -442,6 +539,65 @@ public final class CombinedChatSearchEngine {
             } else {
                 finishBurst();
             }
+        }), ConnectionsManager.RequestFlagFailOnServerErrors);
+    }
+
+    private void resolveDateToOffsetAndRetry(long targetDialogId, @NonNull TLRPC.InputPeer peer, int offsetDateSec, int requestGeneration) {
+        TLRPC.TL_messages_getHistory historyReq = new TLRPC.TL_messages_getHistory();
+        historyReq.peer = peer;
+        historyReq.offset_date = offsetDateSec;
+        historyReq.limit = 1;
+        historyReq.offset_id = 0;
+        historyReq.add_offset = 0;
+        historyReq.max_id = 0;
+        historyReq.min_id = 0;
+        historyReq.hash = 0;
+
+        reqId = ConnectionsManager.getInstance(currentAccount).sendRequest(historyReq, (response, error) -> AndroidUtilities.runOnUIThread(() -> {
+            if (requestGeneration != generation || !active || activeQuery == null) {
+                return;
+            }
+            reqId = 0;
+            dateToOffsetResolved = true;
+
+            if (error == null && response instanceof TLRPC.messages_Messages) {
+                TLRPC.messages_Messages res = (TLRPC.messages_Messages) response;
+                if (!res.messages.isEmpty() && res.messages.get(0) != null && res.messages.get(0).id > 0) {
+                    int anchorId = res.messages.get(0).id;
+                    nextOffsetId = anchorId + 1;
+                    burstPagesFetched = 0;
+                    attemptPagesFetched = 0;
+                    if (BuildVars.LOGS_ENABLED) {
+                        FileLog.d("CombinedSearch dateBypass resolved: dialogId=" + targetDialogId
+                                + " anchorId=" + anchorId
+                                + " anchorDate=" + res.messages.get(0).date
+                                + " nextOffsetId=" + nextOffsetId);
+                    }
+                    fetchNextPage();
+                    return;
+                }
+                if (BuildVars.LOGS_ENABLED) {
+                    FileLog.d("CombinedSearch dateBypass: no messages at or before offset_date=" + offsetDateSec);
+                }
+                markCurrentPeerEndReached();
+                finishBurst();
+                return;
+            }
+
+            if (BuildVars.LOGS_ENABLED) {
+                String errText = error != null ? (error.code + ":" + error.text) : "INVALID_RESPONSE";
+                FileLog.d("CombinedSearch dateBypass err: " + errText + ", falling back to empty filter=" + (!forceEmptyFilter && activeQuery.hasMediaType()));
+            }
+            if (!forceEmptyFilter && activeQuery.hasMediaType()) {
+                forceEmptyFilter = true;
+                nextOffsetId = 0;
+                burstPagesFetched = 0;
+                attemptPagesFetched = 0;
+                fetchNextPage();
+                return;
+            }
+            markCurrentPeerEndReached();
+            finishBurst();
         }), ConnectionsManager.RequestFlagFailOnServerErrors);
     }
 

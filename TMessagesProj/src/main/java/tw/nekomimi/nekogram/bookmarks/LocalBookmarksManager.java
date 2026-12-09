@@ -10,6 +10,7 @@ import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
 import org.telegram.messenger.ApplicationLoader;
+import org.telegram.messenger.DialogObject;
 import org.telegram.messenger.FileLog;
 import org.telegram.messenger.UserConfig;
 
@@ -156,18 +157,10 @@ public final class LocalBookmarksManager {
         }
         LocalBookmarkEntry normalized = entry.account == account
                 ? entry
-                : new LocalBookmarkEntry(
-                        account,
-                        entry.dialogId,
-                        entry.topicId,
-                        entry.messageId,
-                        entry.createdAt,
-                        entry.messageDate,
-                        entry.senderName,
-                        entry.previewText,
-                        entry.contentType,
-                        entry.note
-                );
+                : entry.withAccount(account);
+        if (DialogObject.isEncryptedDialog(normalized.dialogId)) {
+            normalized = normalized.redactedForEncryptedDialog();
+        }
         LinkedHashMap<Integer, LocalBookmarkEntry> map = loadScopeLocked(normalized.dialogId, normalized.topicId);
         map.put(normalized.messageId, normalized);
         trimToLimitLocked(map);
@@ -404,7 +397,8 @@ public final class LocalBookmarksManager {
     private static boolean matchesQuery(@NonNull LocalBookmarkEntry entry, @NonNull String lowerQuery) {
         return entry.previewText.toLowerCase(Locale.ROOT).contains(lowerQuery)
                 || entry.senderName.toLowerCase(Locale.ROOT).contains(lowerQuery)
-                || entry.note.toLowerCase(Locale.ROOT).contains(lowerQuery);
+                || entry.note.toLowerCase(Locale.ROOT).contains(lowerQuery)
+                || entry.fileName.toLowerCase(Locale.ROOT).contains(lowerQuery);
     }
 
     @NonNull

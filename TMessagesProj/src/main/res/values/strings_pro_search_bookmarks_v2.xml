@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="ProSearchError">Search error: %1$s</string>
+
+    <string name="ProBookmarkSectionToday">Today</string>
+    <string name="ProBookmarkSectionThisWeek">This week</string>
+    <string name="ProBookmarkSectionEarlier">Earlier</string>
+
+    <string name="ProBookmarkMessageDeleted">Message deleted</string>
+    <string name="ProBookmarkRemoveDeleted">Remove</string>
+    <string name="ProBookmarkSecretPlaceholder">Secret chat message</string>
+
+    <string name="ProBookmarkEmptyMediaTitle">No media bookmarks</string>
+    <string name="ProBookmarkEmptyTypeHint">Long press a message → Add to bookmarks</string>
+
+    <string name="ProBookmarkKindPhoto">Photo</string>
+    <string name="ProBookmarkKindVideo">Video</string>
+    <string name="ProBookmarkKindGif">GIF</string>
+    <string name="ProBookmarkKindRound">Video message</string>
+    <string name="ProBookmarkKindVoice">Voice message</string>
+    <string name="ProBookmarkKindMusic">Audio</string>
+    <string name="ProBookmarkKindSticker">Sticker</string>
+
+    <string name="ProBookmarkA11yFrom">from %1$s</string>
+    <string name="ProBookmarkA11yMinutesSeconds">%1$d min %2$d sec</string>
+    <string name="ProBookmarkA11ySeconds">%1$d sec</string>
+
+    <string name="ProBookmarkJumpToMessage">Show in chat</string>
+    <string name="ProBookmarkViewMedia">View media</string>
+    <string name="ProBookmarkExpand">Expand</string>
+    <string name="ProBookmarkCollapse">Collapse</string>
+</resources>

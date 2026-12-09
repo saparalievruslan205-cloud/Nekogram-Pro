@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="ProSearchError">Ошибка поиска: %1$s</string>
+
+    <string name="ProBookmarkSectionToday">Сегодня</string>
+    <string name="ProBookmarkSectionThisWeek">На этой неделе</string>
+    <string name="ProBookmarkSectionEarlier">Ранее</string>
+
+    <string name="ProBookmarkMessageDeleted">Сообщение удалено</string>
+    <string name="ProBookmarkRemoveDeleted">Удалить</string>
+    <string name="ProBookmarkSecretPlaceholder">Сообщение в секретном чате</string>
+
+    <string name="ProBookmarkEmptyMediaTitle">Нет медиа-закладок</string>
+    <string name="ProBookmarkEmptyTypeHint">Долгий тап по сообщению → В закладки</string>
+
+    <string name="ProBookmarkKindPhoto">Фото</string>
+    <string name="ProBookmarkKindVideo">Видео</string>
+    <string name="ProBookmarkKindGif">GIF</string>
+    <string name="ProBookmarkKindRound">Видеосообщение</string>
+    <string name="ProBookmarkKindVoice">Голосовое сообщение</string>
+    <string name="ProBookmarkKindMusic">Аудио</string>
+    <string name="ProBookmarkKindSticker">Стикер</string>
+
+    <string name="ProBookmarkA11yFrom">от %1$s</string>
+    <string name="ProBookmarkA11yMinutesSeconds">%1$d мин %2$d сек</string>
+    <string name="ProBookmarkA11ySeconds">%1$d сек</string>
+
+    <string name="ProBookmarkJumpToMessage">Показать в чате</string>
+    <string name="ProBookmarkViewMedia">Открыть медиа</string>
+    <string name="ProBookmarkExpand">Развернуть</string>
+    <string name="ProBookmarkCollapse">Свернуть</string>
+</resources>

@@ -234,6 +234,11 @@ public final class CombinedChatSearchFilter {
             case ALL:
                 return true;
             case PHOTO_VIDEO:
+                // WebPage link previews with webpage.photo report isPhoto()==true in MessageObject,
+                // but belong to LINKS rather than actual photo/video messages.
+                if (owner != null && owner.media instanceof TLRPC.TL_messageMediaWebPage) {
+                    return false;
+                }
                 return (messageObject.isPhoto() || messageObject.isVideo())
                         && !messageObject.isGif()
                         && !messageObject.isNewGif()
@@ -319,6 +324,71 @@ public final class CombinedChatSearchFilter {
             return false;
         }
         return !shouldStopScanningOlderMessages(oldestRawMessageDateSec, query);
+    }
+
+    /**
+     * Decides whether a failed server search with a media filter should automatically fall back
+     * to {@link TLRPC.TL_inputMessagesFilterEmpty} with client-side media type filtering.
+     */
+    public static boolean shouldFallbackToEmptyFilterOnError(
+            boolean hasError,
+            boolean alreadyUsingEmptyFilter,
+            @Nullable CombinedChatSearchQuery query,
+            int pagesFetchedInAttempt
+    ) {
+        return hasError
+                && !alreadyUsingEmptyFilter
+                && query != null
+                && query.hasMediaType()
+                && pagesFetchedInAttempt <= 1;
+    }
+
+    /**
+     * Detects when Telegram's server ignored {@code max_date} (common for media filters) and
+     * returned a full page of messages strictly newer than {@link CombinedChatSearchQuery#dateToSec}.
+     */
+    public static boolean didServerIgnoreMaxDate(
+            int newestRawDateSec,
+            int oldestRawDateSec,
+            int rawCount,
+            @Nullable CombinedChatSearchQuery query,
+            boolean alreadyAlignedToDateTo
+    ) {
+        return !alreadyAlignedToDateTo
+                && rawCount > 0
+                && query != null
+                && query.dateToSec > 0
+                && newestRawDateSec > query.dateToSec
+                && oldestRawDateSec > query.dateToSec;
+    }
+
+    /**
+     * Returns the auto-pagination page budget for a burst. Media-filtered or empty-filter fallback
+     * searches get a higher budget so sparse media ranges are still found.
+     */
+    public static int maxAutoPagesForQuery(@Nullable CombinedChatSearchQuery query, boolean forceEmptyFilter) {
+        if (forceEmptyFilter || (query != null && query.hasMediaType())) {
+            return CombinedChatSearchEngine.MAX_AUTO_PAGES_MEDIA;
+        }
+        return CombinedChatSearchEngine.MAX_AUTO_PAGES_PER_BURST;
+    }
+
+    /**
+     * Determines whether the current peer has no further search pages to fetch without needing
+     * {@code limit + 1}.
+     */
+    public static boolean isPageEndReached(
+            int rawCount,
+            int limit,
+            boolean isFullMessagesNotSlice,
+            int lastRawId,
+            int sentOffsetId
+    ) {
+        return rawCount <= 0
+                || isFullMessagesNotSlice
+                || rawCount < limit
+                || lastRawId == 0
+                || (sentOffsetId != 0 && lastRawId == sentOffsetId);
     }
 
     public static int startOfDaySec(int epochSec, @NonNull TimeZone timeZone) {

@@ -356,6 +356,7 @@ import org.telegram.utils.glass.positions.GlassPositionsMerger;
 import java.lang.ref.WeakReference;
 
 import tw.nekomimi.nekogram.BackButtonMenuRecent;
+import tw.nekomimi.nekogram.bookmarks.BookmarkMessageResolver;
 import tw.nekomimi.nekogram.bookmarks.LocalBookmarkEntry;
 import tw.nekomimi.nekogram.bookmarks.LocalBookmarksBar;
 import tw.nekomimi.nekogram.bookmarks.LocalBookmarksManager;
@@ -844,7 +845,7 @@ public class ChatActivity extends BaseFragment implements
     }
 
     public void reloadPinnedMessages() {
-        if (BuildVars.LOGS_ENABLED) {
+        if (BuildVars.DEBUG_PRIVATE_VERSION && BuildVars.LOGS_ENABLED) {
             FileLog.d("PinDebug: ChatActivity reloadPinnedMessages dialogId=" + dialog_id + " clearing=" + pinnedMessageIds);
         }
         pinnedMessageIds.clear();
@@ -12671,7 +12672,7 @@ public class ChatActivity extends BaseFragment implements
         pinnedListButton.setOnLongClickListener(v -> {
             SharedPreferences preferences = MessagesController.getNotificationsSettings(currentAccount);
             int hiddenPinId = pinnedMessageIds.get(0);
-            if (BuildVars.LOGS_ENABLED) {
+            if (BuildVars.DEBUG_PRIVATE_VERSION && BuildVars.LOGS_ENABLED) {
                 FileLog.d("PinDebug: ChatActivity hide via pin_ (pinnedListButton longClick) dialogId=" + dialog_id + " pinId=" + hiddenPinId);
             }
             preferences.edit().putInt("pin_" + dialog_id, hiddenPinId).commit();
@@ -12726,7 +12727,7 @@ public class ChatActivity extends BaseFragment implements
                 builder.setNeutralButton(LocaleController.getString(R.string.Hide),(dialogInterface, i) -> {
                     SharedPreferences preferences = MessagesController.getNotificationsSettings(currentAccount);
                     int hiddenPinId = pinnedMessageIds.get(0);
-                    if (BuildVars.LOGS_ENABLED) {
+                    if (BuildVars.DEBUG_PRIVATE_VERSION && BuildVars.LOGS_ENABLED) {
                         FileLog.d("PinDebug: ChatActivity hide via pin_ (closePinned neutral) dialogId=" + dialog_id + " pinId=" + hiddenPinId);
                     }
                     preferences.edit().putInt("pin_" + dialog_id, hiddenPinId).commit();
@@ -12736,7 +12737,7 @@ public class ChatActivity extends BaseFragment implements
             } else if (!pinnedMessageIds.isEmpty()) {
                 SharedPreferences preferences = MessagesController.getNotificationsSettings(currentAccount);
                 int hiddenPinId = pinnedMessageIds.get(0);
-                if (BuildVars.LOGS_ENABLED) {
+                if (BuildVars.DEBUG_PRIVATE_VERSION && BuildVars.LOGS_ENABLED) {
                     FileLog.d("PinDebug: ChatActivity hide via pin_ (closePinned !allowPin) dialogId=" + dialog_id + " pinId=" + hiddenPinId);
                 }
                 preferences.edit().putInt("pin_" + dialog_id, hiddenPinId).commit();
@@ -12854,13 +12855,13 @@ public class ChatActivity extends BaseFragment implements
                     if (hide) {
                         SharedPreferences preferences = MessagesController.getNotificationsSettings(currentAccount);
                         if (pinnedMessageIds.isEmpty()) {
-                            if (BuildVars.LOGS_ENABLED) {
+                            if (BuildVars.DEBUG_PRIVATE_VERSION && BuildVars.LOGS_ENABLED) {
                                 FileLog.d("PinDebug: ChatActivity hide via pin_ (onUnpin remove) dialogId=" + dialog_id);
                             }
                             preferences.edit().remove("pin_" + dialog_id).commit();
                         } else {
                             int hiddenPinId = pinnedMessageIds.get(0);
-                            if (BuildVars.LOGS_ENABLED) {
+                            if (BuildVars.DEBUG_PRIVATE_VERSION && BuildVars.LOGS_ENABLED) {
                                 FileLog.d("PinDebug: ChatActivity hide via pin_ (onUnpin) dialogId=" + dialog_id + " pinId=" + hiddenPinId);
                             }
                             preferences.edit().putInt("pin_" + dialog_id, hiddenPinId).commit();
@@ -13939,7 +13940,7 @@ public class ChatActivity extends BaseFragment implements
             if (!pinnedMessageIds.isEmpty()) {
                 SharedPreferences preferences = MessagesController.getNotificationsSettings(currentAccount);
                 int hiddenPinId = pinnedMessageIds.get(0);
-                if (BuildVars.LOGS_ENABLED) {
+                if (BuildVars.DEBUG_PRIVATE_VERSION && BuildVars.LOGS_ENABLED) {
                     FileLog.d("PinDebug: ChatActivity hide via pin_ (ACTION_CLEAR) dialogId=" + dialog_id + " pinId=" + hiddenPinId + " clearing=" + pinnedMessageIds);
                 }
                 preferences.edit().putInt("pin_" + dialog_id, hiddenPinId).commit();
@@ -15348,6 +15349,11 @@ public class ChatActivity extends BaseFragment implements
                     currentPicturePath = image.getAbsolutePath();
                 }
                 startActivityForResult(takePictureIntent, 0);
+            } catch (android.content.ActivityNotFoundException e) {
+                FileLog.e(e);
+                if (getParentActivity() != null) {
+                    android.widget.Toast.makeText(getParentActivity(), LocaleController.getString(R.string.ProAttachExternalCameraUnavailable), android.widget.Toast.LENGTH_SHORT).show();
+                }
             } catch (Exception e) {
                 FileLog.e(e);
             }
@@ -24195,7 +24201,7 @@ public class ChatActivity extends BaseFragment implements
             }
             int max_id = (Integer) args[1];
             if (!pinnedMessageIds.isEmpty()) {
-                if (BuildVars.LOGS_ENABLED) {
+                if (BuildVars.DEBUG_PRIVATE_VERSION && BuildVars.LOGS_ENABLED) {
                     FileLog.d("PinDebug: ChatActivity historyCleared dialogId=" + dialog_id + " maxId=" + max_id + " clearing=" + pinnedMessageIds);
                 }
                 pinnedMessageIds.clear();
@@ -25418,7 +25424,7 @@ public class ChatActivity extends BaseFragment implements
                     if (replaceObjects != null) {
                         loadingPinnedMessagesList = false;
                         if (maxId == 0) {
-                            if (BuildVars.LOGS_ENABLED) {
+                            if (BuildVars.DEBUG_PRIVATE_VERSION && BuildVars.LOGS_ENABLED) {
                                 FileLog.d("PinDebug: ChatActivity didLoadPinnedMessages clear dialogId=" + dialog_id + " clearing=" + pinnedMessageIds);
                             }
                             pinnedMessageIds.clear();
@@ -25459,7 +25465,7 @@ public class ChatActivity extends BaseFragment implements
                             }
                             if (object != null && (!isTopic || getTopicId() == MessageObject.getTopicId(currentAccount, object.messageOwner, ChatObject.isForum(currentChat)))) {
                                 pinnedMessageIds.add(mid);
-                                if (BuildVars.LOGS_ENABLED) {
+                                if (BuildVars.DEBUG_PRIVATE_VERSION && BuildVars.LOGS_ENABLED) {
                                     FileLog.d("PinDebug: ChatActivity didLoadPinnedMessages add dialogId=" + dialog_id + " mid=" + mid);
                                 }
                                 pinnedMessageObjects.put(mid, object);
@@ -25474,7 +25480,7 @@ public class ChatActivity extends BaseFragment implements
                             }
                             pinnedMessageObjects.remove(mid);
                             pinnedMessageIds.remove(mid);
-                            if (BuildVars.LOGS_ENABLED) {
+                            if (BuildVars.DEBUG_PRIVATE_VERSION && BuildVars.LOGS_ENABLED) {
                                 FileLog.d("PinDebug: ChatActivity didLoadPinnedMessages remove dialogId=" + dialog_id + " mid=" + mid);
                             }
                             if (replaceObjects == null) {
@@ -25534,7 +25540,7 @@ public class ChatActivity extends BaseFragment implements
                         getMediaDataController().loadReplyMessagesForMessages(arrayList, dialog_id, 0, 0, null, classGuid, null);
                         updateMessagesVisiblePart(false);
                     } else {
-                        if (BuildVars.LOGS_ENABLED) {
+                        if (BuildVars.DEBUG_PRIVATE_VERSION && BuildVars.LOGS_ENABLED) {
                             FileLog.d("PinDebug: ChatActivity didLoadPinnedMessages clearAll dialogId=" + dialog_id + " clearing=" + pinnedMessageIds);
                         }
                         pinnedMessageIds.clear();
@@ -25920,7 +25926,7 @@ public class ChatActivity extends BaseFragment implements
                     pinnedMessageIds = pinnedMessages;
                     pinnedMessageObjects = (HashMap<Integer, MessageObject>) args[2];
                 }
-                if (BuildVars.LOGS_ENABLED) {
+                if (BuildVars.DEBUG_PRIVATE_VERSION && BuildVars.LOGS_ENABLED) {
                     FileLog.d("PinDebug: ChatActivity pinnedInfoDidLoad dialogId=" + dialog_id + " ids=" + pinnedMessageIds);
                 }
                 maxPinnedMessageId = pinnedMessageIds.size() > 0 ? pinnedMessageIds.get(pinnedMessageIds.size() - 1) : 0;
@@ -25931,7 +25937,7 @@ public class ChatActivity extends BaseFragment implements
                         int messageId = pinnedMessages.get(i);
                         MessageObject messageObject = pinnedMessageObjects.get(messageId);
                         if (messageObject == null) {
-                            if (BuildVars.LOGS_ENABLED) {
+                            if (BuildVars.DEBUG_PRIVATE_VERSION && BuildVars.LOGS_ENABLED) {
                                 FileLog.d("PinDebug: ChatActivity pinnedInfoDidLoad removeNull dialogId=" + dialog_id + " mid=" + messageId);
                             }
                             pinnedMessageIds.remove(i);
@@ -25942,7 +25948,7 @@ public class ChatActivity extends BaseFragment implements
                         long messageTopicId = MessageObject.getTopicId(currentAccount, messageObject.messageOwner, true);
                         if (getTopicId() != messageTopicId) {
                             pinnedMessageObjects.remove(messageId);
-                            if (BuildVars.LOGS_ENABLED) {
+                            if (BuildVars.DEBUG_PRIVATE_VERSION && BuildVars.LOGS_ENABLED) {
                                 FileLog.d("PinDebug: ChatActivity pinnedInfoDidLoad removeOtherTopic dialogId=" + dialog_id + " mid=" + messageId);
                             }
                             pinnedMessageIds.remove(i);
@@ -28398,7 +28404,7 @@ public class ChatActivity extends BaseFragment implements
                 if (pinnedMessageObjects.containsKey(mid)) {
                     pinnedMessageObjects.remove(mid);
                     pinnedMessageIds.remove(mid);
-                    if (BuildVars.LOGS_ENABLED) {
+                    if (BuildVars.DEBUG_PRIVATE_VERSION && BuildVars.LOGS_ENABLED) {
                         FileLog.d("PinDebug: ChatActivity processDeletedMessages remove dialogId=" + dialog_id + " mid=" + mid);
                     }
                     loadedPinnedMessagesCount = pinnedMessageIds.size();
@@ -30477,7 +30483,7 @@ public class ChatActivity extends BaseFragment implements
             changed = hidePinnedMessageView(animated);
             if (headerItem != null) headerItem.hideSubItem(show_pinned);
         } else if (!pinnedMessageIds.isEmpty() && pinnedMessageIds.get(0) == preferences.getInt("pin_" + dialog_id, 0)) {
-            if (BuildVars.LOGS_ENABLED) {
+            if (BuildVars.DEBUG_PRIVATE_VERSION && BuildVars.LOGS_ENABLED) {
                 FileLog.d("PinDebug: ChatActivity updatePinnedMessageView hidden by pin_ dialogId=" + dialog_id + " pinId=" + pinnedMessageIds.get(0));
             }
             changed = hidePinnedMessageView(animated);
@@ -49652,12 +49658,14 @@ public class ChatActivity extends BaseFragment implements
                         updateLocalBookmarksBar(true);
                     }
                 });
-                topPanelLayout.addView(localBookmarksBar, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, 36));
+                topPanelLayout.addView(localBookmarksBar, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, 44));
                 topPanelLayout.setPriority(localBookmarksBar, 13);
                 topPanelLayout.setDebugName(localBookmarksBar, "local bookmarks bar");
             }
             if (localBookmarksBar != null) {
-                localBookmarksBar.bind(count, manager.getLatestForChat(dialog_id, getTopicId()));
+                LocalBookmarkEntry latest = manager.getLatestForChat(dialog_id, getTopicId());
+                MessageObject latestMsg = latest != null ? findLoadedMessageForBookmark(latest.messageId) : null;
+                localBookmarksBar.bind(count, latest, latestMsg);
                 topPanelLayout.setViewVisible(localBookmarksBar, true, animated);
             }
         } else if (localBookmarksBar != null) {
@@ -49728,19 +49736,25 @@ public class ChatActivity extends BaseFragment implements
             return;
         }
         LocalBookmarkEntry.ContentType type = LocalBookmarkEntry.classifyContentType(target);
-        String preview = LocalBookmarkEntry.extractPreviewText(target, LocalBookmarksSheet.labelForType(type));
         String sender = resolveBookmarkSenderName(target);
-        LocalBookmarkEntry entry = new LocalBookmarkEntry(
+        int albumCount = 0;
+        if (selectedObjectGroup != null && selectedObjectGroup.messages != null && selectedObjectGroup.messages.size() > 1) {
+            albumCount = selectedObjectGroup.messages.size();
+        } else if (target.getGroupId() != 0L && groupedMessagesMap != null) {
+            MessageObject.GroupedMessages group = groupedMessagesMap.get(target.getGroupId());
+            if (group != null && group.messages != null && group.messages.size() > 1) {
+                albumCount = group.messages.size();
+            }
+        }
+        LocalBookmarkEntry entry = LocalBookmarkEntry.fromMessage(
                 currentAccount,
                 dialog_id,
                 topicId,
-                messageId,
                 System.currentTimeMillis(),
-                target.messageOwner.date,
+                target,
                 sender,
-                preview,
-                type,
-                ""
+                LocalBookmarksSheet.labelForType(type),
+                albumCount
         );
         manager.addOrUpdate(entry);
         localBookmarksBarDismissed = false;
@@ -49757,6 +49771,92 @@ public class ChatActivity extends BaseFragment implements
         }
     }
 
+    @Nullable
+    private MessageObject findLoadedMessageForBookmark(int messageId) {
+        if (messageId <= 0) {
+            return null;
+        }
+        MessageObject found = messagesDict[0].get(messageId);
+        if (found == null && mergeDialogId != 0L) {
+            found = messagesDict[1].get(messageId);
+        }
+        return found;
+    }
+
+    private BookmarkMessageResolver createBookmarkMessageResolver() {
+        return new BookmarkMessageResolver() {
+            @Nullable
+            @Override
+            public MessageObject find(int messageId) {
+                return findLoadedMessageForBookmark(messageId);
+            }
+
+            @Override
+            public void request(@NonNull java.util.List<Integer> messageIds, @NonNull Callback callback) {
+                if (messageIds.isEmpty()) {
+                    callback.onResolved(java.util.Collections.emptyMap(), java.util.Collections.emptySet());
+                    return;
+                }
+                if (DialogObject.isEncryptedDialog(dialog_id)) {
+                    // Never send network requests for secret chats.
+                    callback.onResolved(java.util.Collections.emptyMap(), java.util.Collections.emptySet());
+                    return;
+                }
+                final ArrayList<Integer> requested = new ArrayList<>(messageIds);
+                final boolean isChannel = currentChat != null && ChatObject.isChannel(currentChat);
+                final boolean isSaved = dialog_id == getUserConfig().getClientUserId();
+                final int batchSize = 100;
+                final int totalBatches = (requested.size() + batchSize - 1) / batchSize;
+                final int[] remainingBatches = new int[]{totalBatches};
+                final java.util.HashMap<Integer, MessageObject> resolved = new java.util.HashMap<>();
+                final java.util.HashSet<Integer> missing = new java.util.HashSet<>();
+                for (int offset = 0; offset < requested.size(); offset += batchSize) {
+                    final int end = Math.min(offset + batchSize, requested.size());
+                    final ArrayList<Integer> batch = new ArrayList<>(requested.subList(offset, end));
+                    final TLObject req;
+                    if (isChannel) {
+                        TLRPC.TL_channels_getMessages channelReq = new TLRPC.TL_channels_getMessages();
+                        channelReq.channel = MessagesController.getInputChannel(currentChat);
+                        channelReq.id.addAll(batch);
+                        req = channelReq;
+                    } else {
+                        TLRPC.TL_messages_getMessages msgReq = new TLRPC.TL_messages_getMessages();
+                        msgReq.id.addAll(batch);
+                        req = msgReq;
+                    }
+                    getConnectionsManager().sendRequest(req, (response, error) -> AndroidUtilities.runOnUIThread(() -> {
+                        if (isFinished || fragmentView == null) {
+                            return;
+                        }
+                        if (error == null && response instanceof TLRPC.messages_Messages) {
+                            TLRPC.messages_Messages res = (TLRPC.messages_Messages) response;
+                            getMessagesStorage().putUsersAndChats(res.users, res.chats, true, true);
+                            getMessagesController().putUsers(res.users, false);
+                            getMessagesController().putChats(res.chats, false);
+                            for (int i = 0; i < res.messages.size(); i++) {
+                                TLRPC.Message m = res.messages.get(i);
+                                if (m != null && !(m instanceof TLRPC.TL_messageEmpty)) {
+                                    MessageObject obj = new MessageObject(currentAccount, m, null, null, null, null, null, true, true, 0, false, false, isSaved);
+                                    resolved.put(m.id, obj);
+                                }
+                            }
+                            for (int i = 0; i < batch.size(); i++) {
+                                int id = batch.get(i);
+                                if (!resolved.containsKey(id)) {
+                                    missing.add(id);
+                                }
+                            }
+                        }
+                        remainingBatches[0]--;
+                        if (remainingBatches[0] == 0) {
+                            callback.onResolved(resolved, missing);
+                        }
+                    }));
+                }
+            }
+        };
+    }
+
     private void openLocalBookmarksSheet() {
         if (!canUseLocalBookmarks() || getParentActivity() == null) {
             return;
@@ -49768,12 +49868,33 @@ public class ChatActivity extends BaseFragment implements
                 dialog_id,
                 getTopicId(),
                 themeDelegate,
+                createBookmarkMessageResolver(),
                 new LocalBookmarksSheet.Delegate() {
                     @Override
                     public void onOpenMessage(LocalBookmarkEntry entry) {
                         if (entry != null && entry.messageId > 0) {
                             scrollToMessageId(entry.messageId, 0, true, 0, true, 0);
                         }
+                    }
+
+                    @Override
+                    public void onOpenMedia(LocalBookmarkEntry entry, MessageObject messageObject, java.util.List<MessageObject> mediaMessages) {
+                        if (getParentActivity() == null || messageObject == null) {
+                            onOpenMessage(entry);
+                            return;
+                        }
+                        ArrayList<MessageObject> list = new ArrayList<>();
+                        if (mediaMessages != null) {
+                            list.addAll(mediaMessages);
+                        }
+                        int index = list.indexOf(messageObject);
+                        if (index < 0) {
+                            list.add(0, messageObject);
+                            index = 0;
+                        }
+                        PhotoViewer.getInstance().setParentActivity(ChatActivity.this, themeDelegate);
+                        PhotoViewer.getInstance().setParentChatActivity(ChatActivity.this);
+                        PhotoViewer.getInstance().openPhoto(list, index, dialog_id, 0, getTopicId(), photoViewerProvider);
                     }
 
                     @Override
@@ -49848,6 +49969,15 @@ public class ChatActivity extends BaseFragment implements
                     }
                     if (searchItem != null) {
                         searchItem.setShowSearchProgress(false);
+                    }
+                }
+
+                @Override
+                public void onCombinedSearchError(@NonNull String errorText) {
+                    if (BulletinFactory.canShowBulletin(ChatActivity.this)) {
+                        BulletinFactory.of(ChatActivity.this).createErrorBulletin(
+                                LocaleController.formatString(R.string.ProSearchError, errorText)
+                        ).show();
                     }
                 }
             });

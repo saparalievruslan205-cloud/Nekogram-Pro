@@ -250,6 +250,87 @@ public class CombinedChatSearchFilterTest {
         assertFalse(CombinedChatSearchFilter.shouldAutoFetchNextPage(0, 1, 1, 6, false, 4999, dateQuery));
     }
 
+    @Test
+    public void requiresClientFilteringIncludesMediaTypeAndFromPeer() {
+        assertFalse(CombinedChatSearchQuery.EMPTY.requiresClientFiltering());
+        assertFalse(CombinedChatSearchQuery.EMPTY.withRawText("plain").requiresClientFiltering());
+
+        assertTrue(CombinedChatSearchQuery.EMPTY.withMediaType(CombinedChatSearchQuery.MediaType.PHOTO_VIDEO).requiresClientFiltering());
+        assertTrue(CombinedChatSearchQuery.EMPTY.withFromPeer(42L, "Ivan").requiresClientFiltering());
+        assertTrue(CombinedChatSearchQuery.EMPTY.withDateRange(1000, 2000).requiresClientFiltering());
+        assertTrue(CombinedChatSearchQuery.EMPTY.withForwardedOnly(true).requiresClientFiltering());
+    }
+
+    @Test
+    public void photoVideoMatchesPhotoVideoAlbumButExcludesGifRoundAndWebPagePreview() {
+        MessageObject photo = makePhotoMessage(10, 1000, 1L, "");
+        assertTrue(CombinedChatSearchFilter.matchesMediaType(photo, CombinedChatSearchQuery.MediaType.PHOTO_VIDEO));
+
+        // Album photo (with grouped_id) still matches PHOTO_VIDEO
+        MessageObject albumPhoto = makePhotoMessage(11, 1000, 1L, "");
+        albumPhoto.messageOwner.grouped_id = 987654321L;
+        assertTrue(CombinedChatSearchFilter.matchesMediaType(albumPhoto, CombinedChatSearchQuery.MediaType.PHOTO_VIDEO));
+
+        // Regular video matches PHOTO_VIDEO
+        TLRPC.TL_documentAttributeVideo videoAttr = new TLRPC.TL_documentAttributeVideo();
+        videoAttr.round_message = false;
+        videoAttr.duration = 15;
+        MessageObject video = makeDocumentMessage(12, MessageObject.TYPE_VIDEO, "video/mp4", videoAttr);
+        assertTrue(CombinedChatSearchFilter.matchesMediaType(video, CombinedChatSearchQuery.MediaType.PHOTO_VIDEO));
+
+        // WebPage with preview photo belongs to LINKS, NOT PHOTO_VIDEO
+        TLRPC.TL_message wpMsg = new TLRPC.TL_message();
+        wpMsg.id = 13;
+        wpMsg.date = 1000;
+        wpMsg.message = "https://example.com/article";
+        TLRPC.TL_messageMediaWebPage wpMedia = new TLRPC.TL_messageMediaWebPage();
+        TLRPC.TL_webPage wp = new TLRPC.TL_webPage();
+        wp.url = "https://example.com/article";
+        wp.photo = new TLRPC.TL_photo();
+        wpMedia.webpage = wp;
+        wpMsg.media = wpMedia;
+        MessageObject webPageWithPhoto = new MessageObject(0, wpMsg, "", "", "", false, false, false, false);
+        assertFalse(CombinedChatSearchFilter.matchesMediaType(webPageWithPhoto, CombinedChatSearchQuery.MediaType.PHOTO_VIDEO));
+        assertTrue(CombinedChatSearchFilter.matchesMediaType(webPageWithPhoto, CombinedChatSearchQuery.MediaType.LINKS));
+    }
+
+    @Test
+    public void fallbackOnServerErrorAndIgnoredMaxDateAndPageEndDecisions() {
+        CombinedChatSearchQuery mediaDateQuery = CombinedChatSearchQuery.EMPTY
+                .withMediaType(CombinedChatSearchQuery.MediaType.PHOTO_VIDEO)
+                .withDateRange(1_700_000_000, 1_700_100_000);
+        CombinedChatSearchQuery textOnlyQuery = CombinedChatSearchQuery.EMPTY.withRawText("hello");
+
+        // Fallback to empty filter only on first page error when a media filter is active
+        assertTrue(CombinedChatSearchFilter.shouldFallbackToEmptyFilterOnError(true, false, mediaDateQuery, 1));
+        assertFalse(CombinedChatSearchFilter.shouldFallbackToEmptyFilterOnError(true, true, mediaDateQuery, 1));
+        assertFalse(CombinedChatSearchFilter.shouldFallbackToEmptyFilterOnError(true, false, mediaDateQuery, 2));
+        assertFalse(CombinedChatSearchFilter.shouldFallbackToEmptyFilterOnError(true, false, textOnlyQuery, 1));
+        assertFalse(CombinedChatSearchFilter.shouldFallbackToEmptyFilterOnError(false, false, mediaDateQuery, 1));
+
+        // Server ignored max_date when every message in the page is strictly newer than dateToSec
+        assertTrue(CombinedChatSearchFilter.didServerIgnoreMaxDate(1_700_500_000, 1_700_200_000, 50, mediaDateQuery, false));
+        // Not triggered once already aligned via getHistory
+        assertFalse(CombinedChatSearchFilter.didServerIgnoreMaxDate(1_700_500_000, 1_700_200_000, 50, mediaDateQuery, true));
+        // Not triggered if page overlaps dateToSec
+        assertFalse(CombinedChatSearchFilter.didServerIgnoreMaxDate(1_700_500_000, 1_700_050_000, 50, mediaDateQuery, false));
+        // Not triggered for empty page or query without dateToSec
+        assertFalse(CombinedChatSearchFilter.didServerIgnoreMaxDate(1_700_500_000, 1_700_200_000, 0, mediaDateQuery, false));
+        assertFalse(CombinedChatSearchFilter.didServerIgnoreMaxDate(1_700_500_000, 1_700_200_000, 50, textOnlyQuery, false));
+
+        // Media & fallback searches get higher auto-page budget
+        assertEquals(CombinedChatSearchEngine.MAX_AUTO_PAGES_MEDIA, CombinedChatSearchFilter.maxAutoPagesForQuery(mediaDateQuery, false));
+        assertEquals(CombinedChatSearchEngine.MAX_AUTO_PAGES_MEDIA, CombinedChatSearchFilter.maxAutoPagesForQuery(textOnlyQuery, true));
+        assertEquals(CombinedChatSearchEngine.MAX_AUTO_PAGES_PER_BURST, CombinedChatSearchFilter.maxAutoPagesForQuery(textOnlyQuery, false));
+
+        // Page end detection without limit + 1
+        assertFalse(CombinedChatSearchFilter.isPageEndReached(50, 50, false, 100, 200));
+        assertTrue(CombinedChatSearchFilter.isPageEndReached(49, 50, false, 100, 200));
+        assertTrue(CombinedChatSearchFilter.isPageEndReached(50, 50, true, 100, 200));
+        assertTrue(CombinedChatSearchFilter.isPageEndReached(0, 50, false, 0, 200));
+        assertTrue(CombinedChatSearchFilter.isPageEndReached(50, 50, false, 200, 200));
+    }
+
     private static MessageObject makeTextMessage(int id, int dateSec, long fromUserId, String text, boolean forwarded) {
         TLRPC.TL_message msg = new TLRPC.TL_message();
         msg.id = id;
