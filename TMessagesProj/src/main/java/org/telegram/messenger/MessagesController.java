@@ -140,6 +140,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.stream.Collectors;
 
 import tw.nekomimi.nekogram.NekoConfig;
+import tw.nekomimi.nekogram.playback.MediaPlaybackResumeStore;
 import me.vkryl.core.BitwiseUtils;
 
 public class MessagesController extends BaseController implements NotificationCenter.NotificationCenterDelegate {
@@ -9626,11 +9627,11 @@ public class MessagesController extends BaseController implements NotificationCe
         req.unpin = unpin;
         req.silent = !notify;
         req.pm_oneside = oneSide;
-        if (BuildVars.LOGS_ENABLED) {
+        if (BuildVars.DEBUG_PRIVATE_VERSION) {
             FileLog.d("PinDebug: pinMessage send dialogId=" + dialogId + " id=" + id + " unpin=" + unpin + " oneSide=" + oneSide);
         }
         getConnectionsManager().sendRequest(req, (response, error) -> {
-            if (BuildVars.LOGS_ENABLED) {
+            if (BuildVars.DEBUG_PRIVATE_VERSION) {
                 FileLog.d("PinDebug: pinMessage response dialogId=" + dialogId + " id=" + id + " unpin=" + unpin + " oneSide=" + oneSide + " error=" + (error != null ? error.code + ":" + error.text : "null"));
             }
             if (error == null) {
@@ -10922,7 +10923,7 @@ public class MessagesController extends BaseController implements NotificationCe
                     .putLong("proxy_dialog", 0)
                     .remove("proxyDialogAddress")
                     .remove("promo_dialog_type")
-                    .commit();
+                    .apply();
             AndroidUtilities.runOnUIThread(this::removePromoDialog);
         }
     }
@@ -16249,6 +16250,7 @@ public class MessagesController extends BaseController implements NotificationCe
         }
         getUserConfig().clearConfig();
         SharedPrefsHelper.cleanupAccount(currentAccount);
+        MediaPlaybackResumeStore.getInstance().clearAccount(currentAccount);
 
         boolean shouldHandle = true;
         ArrayList<NotificationCenter.NotificationCenterDelegate> observers = getNotificationCenter().getObservers(NotificationCenter.appDidLogout);
@@ -19670,7 +19672,7 @@ public class MessagesController extends BaseController implements NotificationCe
             } else if (baseUpdate instanceof TL_update.TL_updatePinnedMessages) {
                 TL_update.TL_updatePinnedMessages update = (TL_update.TL_updatePinnedMessages) baseUpdate;
                 long peerId = MessageObject.getPeerId(update.peer);
-                if (BuildVars.LOGS_ENABLED) {
+                if (BuildVars.DEBUG_PRIVATE_VERSION) {
                     FileLog.d("PinDebug: TL_updatePinnedMessages peer=" + peerId + " messages=" + update.messages + " pinned=" + update.pinned);
                 }
                 getMessagesStorage().updatePinnedMessages(peerId, update.messages, update.pinned, -1, 0, false, null);

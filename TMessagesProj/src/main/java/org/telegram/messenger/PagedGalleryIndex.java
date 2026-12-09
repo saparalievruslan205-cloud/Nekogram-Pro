@@ -84,8 +84,19 @@ public final class PagedGalleryIndex {
     }
 
     public static void warmUp(Context context) {
-        if (context != null && hasGalleryPermission(context)) {
-            requestShared(context, null);
+        if (context == null) {
+            return;
+        }
+        final Context appContext = context.getApplicationContext();
+        if (!hasGalleryPermission(appContext)) {
+            return;
+        }
+        if (Looper.myLooper() != Looper.getMainLooper()) {
+            AndroidUtilities.runOnUIThread(() -> warmUp(appContext));
+            return;
+        }
+        if (sharedIndex == null && quickSignal == null && sharedSignal == null) {
+            startQuickPreviewLoad(appContext);
         }
     }
 
@@ -342,6 +353,7 @@ public final class PagedGalleryIndex {
         if (context == null || !isVisualMediaUri(uri)) {
             return;
         }
+        MediaController.markLegacyGalleryDirty();
         synchronized (uriLock) {
             enqueueMediaUri(uri);
         }

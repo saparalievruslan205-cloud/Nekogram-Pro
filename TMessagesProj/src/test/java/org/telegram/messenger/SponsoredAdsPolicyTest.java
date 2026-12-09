@@ -3,6 +3,8 @@ package org.telegram.messenger;
 import android.app.Application;
 import android.content.Context;
 import android.content.SharedPreferences;
+import android.os.Handler;
+import android.os.Looper;
 
 import androidx.collection.LongSparseArray;
 
@@ -34,14 +36,22 @@ import static org.junit.Assert.assertTrue;
 public class SponsoredAdsPolicyTest {
 
     private Context previousContext;
+    private Handler previousHandler;
 
     @Before
     public void setUp() {
         previousContext = ApplicationLoader.applicationContext;
+        previousHandler = ApplicationLoader.applicationHandler;
         Application app = RuntimeEnvironment.getApplication();
         ApplicationLoader.applicationContext = app;
+        ApplicationLoader.applicationHandler = new Handler(Looper.getMainLooper());
         app.getSharedPreferences("nekoconfig", Context.MODE_PRIVATE).edit().clear().commit();
         app.getSharedPreferences("nekoremoteconfig", Context.MODE_PRIVATE).edit().clear().commit();
+        NekoConfig.loadConfig(false);
+        SharedPreferences nekoPrefs = ReflectionHelpers.getStaticField(NekoConfig.class, "preferences");
+        if (nekoPrefs != null) {
+            nekoPrefs.edit().clear().commit();
+        }
         NekoConfig.loadConfig(true);
     }
 
@@ -53,6 +63,10 @@ public class SponsoredAdsPolicyTest {
                     .edit()
                     .clear()
                     .commit();
+            SharedPreferences nekoPrefs = ReflectionHelpers.getStaticField(NekoConfig.class, "preferences");
+            if (nekoPrefs != null) {
+                nekoPrefs.edit().clear().commit();
+            }
             ApplicationLoader.applicationContext
                     .getSharedPreferences("nekoremoteconfig", Context.MODE_PRIVATE)
                     .edit()
@@ -62,6 +76,7 @@ public class SponsoredAdsPolicyTest {
             NekoConfig.loadConfig(true);
         }
         ApplicationLoader.applicationContext = previousContext;
+        ApplicationLoader.applicationHandler = previousHandler;
     }
 
     @Test
@@ -143,11 +158,54 @@ public class SponsoredAdsPolicyTest {
         assertNotNull(ConfigHelper.getNewsSuggestion());
     }
 
+    @Test
+    public void clearProxyPromoDialogClearsOnlyProxyPromoAndPersistsViaApply() {
+        SharedPreferences prefs = ApplicationLoader.applicationContext.getSharedPreferences("mainconfig", Context.MODE_PRIVATE);
+        prefs.edit()
+                .putLong("proxy_dialog", 999L)
+                .putString("proxyDialogAddress", "1.2.3.4:443")
+                .putInt("promo_dialog_type", MessagesController.PROMO_TYPE_PROXY)
+                .commit();
+
+        MessagesController controller = new MessagesController(0);
+        ReflectionHelpers.setField(controller, "promoDialogId", 999L);
+        ReflectionHelpers.setField(controller, "promoDialogType", MessagesController.PROMO_TYPE_PROXY);
+        ReflectionHelpers.setField(controller, "proxyDialogAddress", "1.2.3.4:443");
+
+        controller.clearProxyPromoDialog();
+
+        assertEquals(0L, (long) ReflectionHelpers.getField(controller, "promoDialogId"));
+        assertEquals(0, (int) ReflectionHelpers.getField(controller, "promoDialogType"));
+        assertNull(ReflectionHelpers.getField(controller, "proxyDialogAddress"));
+        assertEquals(0L, prefs.getLong("proxy_dialog", -1L));
+        assertFalse(prefs.contains("proxyDialogAddress"));
+        assertFalse(prefs.contains("promo_dialog_type"));
+
+        // Non-proxy PSA promo dialog must not be cleared.
+        prefs.edit()
+                .putLong("proxy_dialog", 777L)
+                .putInt("promo_dialog_type", MessagesController.PROMO_TYPE_PSA)
+                .commit();
+        ReflectionHelpers.setField(controller, "promoDialogId", 777L);
+        ReflectionHelpers.setField(controller, "promoDialogType", MessagesController.PROMO_TYPE_PSA);
+
+        controller.clearProxyPromoDialog();
+
+        assertEquals(777L, (long) ReflectionHelpers.getField(controller, "promoDialogId"));
+        assertEquals(MessagesController.PROMO_TYPE_PSA, (int) ReflectionHelpers.getField(controller, "promoDialogType"));
+        assertEquals(777L, prefs.getLong("proxy_dialog", -1L));
+    }
+
     @Implements(MessagesController.class)
     public static class ShadowMessagesController {
         @Implementation
         protected void __constructor__(int num) {
             // Skip heavy runtime initialization in unit test.
+        }
+
+        @Implementation
+        protected static SharedPreferences getGlobalMainSettings() {
+            return ApplicationLoader.applicationContext.getSharedPreferences("mainconfig", Context.MODE_PRIVATE);
         }
     }
 }

@@ -21,6 +21,7 @@ import org.robolectric.RobolectricTestRunner;
 import org.robolectric.RuntimeEnvironment;
 import org.robolectric.annotation.Config;
 import org.robolectric.shadows.ShadowContentResolver;
+import org.robolectric.util.ReflectionHelpers;
 
 import java.lang.reflect.Constructor;
 import java.lang.reflect.Field;
@@ -589,7 +590,8 @@ public class PagedGalleryIndexTest {
 
     @Test
     public void legacyGalleryLoaderIsBoundedAndSkippedByCheckGalleryWhenPagedActive() throws Exception {
-        assertEquals(1000, MediaController.MAX_GALLERY_ENTRIES_PER_TYPE);
+        assertEquals(1000, MediaController.INITIAL_GALLERY_ENTRIES_PER_TYPE);
+        assertEquals(5000, MediaController.MAX_GALLERY_ENTRIES_PER_TYPE);
 
         // Verify updateGalleryEntry trims legacy albums to MAX_GALLERY_ENTRIES_PER_TYPE (*2 for allMedia).
         MediaController.AlbumEntry allMedia = new MediaController.AlbumEntry(0, "All Media", null);
@@ -1061,10 +1063,10 @@ public class PagedGalleryIndexTest {
     @Test
     public void legacyStartGalleryLoadCapsEntriesAtMaxPerType() throws Exception {
         TestProvider provider = new TestProvider();
-        provider.syntheticRowCount = 1500;
+        provider.syntheticRowCount = 5500;
         ShadowContentResolver.registerProviderInternal("media", provider);
 
-        CountDownLatch loaded = new CountDownLatch(1);
+        CountDownLatch loaded = new CountDownLatch(2);
         NotificationCenter.NotificationCenterDelegate observer = (id, account, args) -> loaded.countDown();
         NotificationCenter.getGlobalInstance().addObserver(observer, NotificationCenter.albumsDidLoad);
         try {
@@ -1376,5 +1378,40 @@ public class PagedGalleryIndexTest {
         @Override public float getFloat(int column) { return 0f; }
         @Override public double getDouble(int column) { return 0d; }
         @Override public boolean isNull(int column) { return false; }
+    }
+
+    @Test
+    public void warmUpOnlyStartsQuickPreviewAndSkipsWithoutPermission() throws Exception {
+        shadowOf((Application) context).denyPermissions(android.Manifest.permission.READ_EXTERNAL_STORAGE);
+        PagedGalleryIndex.warmUp(context);
+        assertNull(field(null, "quickSignal", Object.class));
+        assertNull(field(null, "sharedSignal", Object.class));
+        assertNull(field(null, "sharedIndex", Object.class));
+
+        shadowOf((Application) context).grantPermissions(android.Manifest.permission.READ_EXTERNAL_STORAGE);
+        TestProvider provider = new TestProvider();
+        provider.syntheticRowCount = 500;
+        ShadowContentResolver.registerProviderInternal("media", provider);
+
+        PagedGalleryIndex.warmUp(context);
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+        while (field(null, "sharedIndex", Object.class) == null && System.nanoTime() < deadline) {
+            shadowOf(Looper.getMainLooper()).idle();
+            Thread.sleep(10);
+        }
+        PagedGalleryIndex warmed = field(null, "sharedIndex", PagedGalleryIndex.class);
+        assertNotNull("warmUp should build bounded quick preview", warmed);
+        assertTrue("warmUp must only build partial quick preview, not full scan", warmed.isPartial());
+        assertNull("warmUp must not start full MediaStore scan", field(null, "sharedSignal", Object.class));
+        assertFalse("warmUp must not suppress legacy observers via shared index", PagedGalleryIndex.isSharedIndexActive());
+    }
+
+    @Test
+    public void onGalleryChangedMarksLegacyAlbumsDirty() {
+        ReflectionHelpers.setStaticField(MediaController.class, "legacyAlbumsDirty", false);
+        assertFalse(MediaController.isLegacyGalleryDirty());
+
+        PagedGalleryIndex.onGalleryChanged(context, Uri.parse("content://media/external/images/media/42"));
+        assertTrue(MediaController.isLegacyGalleryDirty());
     }
 }

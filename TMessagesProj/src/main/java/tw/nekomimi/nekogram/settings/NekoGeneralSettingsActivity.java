@@ -201,6 +201,7 @@ public class NekoGeneralSettingsActivity extends BaseNekoSettingsActivity {
             }
         } else if (id == hideSponsoredRow) {
             NekoConfig.toggleHideSponsored();
+            item.setChecked(NekoConfig.hideSponsored);
             if (view instanceof TextCheckCell) {
                 ((TextCheckCell) view).setChecked(NekoConfig.hideSponsored);
             }

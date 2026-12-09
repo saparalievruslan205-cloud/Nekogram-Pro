@@ -1763,6 +1763,7 @@ public class GalleryListView extends FrameLayout implements NotificationCenter.N
         NotificationCenter.getGlobalInstance().addWeakObserver(this, NotificationCenter.albumsDidLoad);
         NotificationCenter.getInstance(currentAccount).addWeakObserver(this, NotificationCenter.storiesDraftsUpdated);
         super.onAttachedToWindow();
+        MediaController.loadGalleryPhotosAlbumsIfNeeded(0);
     }
 
     @Override

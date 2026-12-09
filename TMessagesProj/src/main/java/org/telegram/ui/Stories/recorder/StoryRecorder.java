@@ -2967,6 +2967,8 @@ public class StoryRecorder implements NotificationCenter.NotificationCenterDeleg
         actionBarContainer.addView(videoTimerView, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, 45, Gravity.TOP | Gravity.FILL_HORIZONTAL, 56, 0, 56, 0));
         flashViews.add(videoTimerView);
 
+        MediaController.loadGalleryPhotosAlbumsIfNeeded(0);
+
         recordControl = new RecordControl(context);
         recordControl.setDelegate(recordControlDelegate);
         recordControl.startAsVideo(mode == MODE_VIDEO);
@@ -4726,6 +4728,8 @@ public class StoryRecorder implements NotificationCenter.NotificationCenterDeleg
         if (galleryListView != null) {
             destroyGalleryListView();
         }
+
+        MediaController.loadGalleryPhotosAlbumsIfNeeded(0);
 
         galleryListView = new GalleryListView(currentAccount, getContext(), resourcesProvider, lastGallerySelectedAlbum, forAddingPart, 1.39f, !forAddingPart, collageLayoutView != null && collageLayoutView.hasLayout()) {
             @Override

@@ -1107,6 +1107,7 @@ public class ChatAttachAlertDocumentLayout extends ChatAttachAlert.AttachAlertLa
         parentAlert.actionBar.setTitle(LocaleController.getString(R.string.SelectFile));
         sortItem.setVisibility(VISIBLE);
         layoutManager.scrollToPositionWithOffset(0, 0);
+        MediaController.loadGalleryPhotosAlbumsIfNeeded(0);
     }
 
     @Override

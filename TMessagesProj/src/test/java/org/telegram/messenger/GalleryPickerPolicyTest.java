@@ -1,112 +1,272 @@
 package org.telegram.messenger;
 
 import android.app.Application;
-import android.content.ComponentCallbacks2;
-import android.graphics.Bitmap;
-import android.graphics.drawable.BitmapDrawable;
+import android.content.Context;
+import android.database.MatrixCursor;
+import android.os.Handler;
+import android.os.Looper;
+import android.provider.MediaStore;
 
+import org.junit.After;
+import org.junit.Before;
 import org.junit.Test;
 import org.junit.runner.RunWith;
 import org.robolectric.RobolectricTestRunner;
 import org.robolectric.RuntimeEnvironment;
 import org.robolectric.annotation.Config;
+import org.robolectric.util.ReflectionHelpers;
 
-import java.io.File;
-import java.lang.reflect.Field;
-import java.lang.reflect.Method;
-import java.util.Arrays;
+import java.util.ArrayList;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
-import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
+import static org.robolectric.Shadows.shadowOf;
 
 @RunWith(RobolectricTestRunner.class)
-@Config(sdk = 29, manifest = Config.NONE, application = Application.class)
+@Config(sdk = 29, manifest = Config.NONE, application = Application.class, shadows = {
+        org.telegram.ui.Components.MediaPreviewLifecycleTest.ShadowLocaleController.class
+})
 public class GalleryPickerPolicyTest {
 
-    @Test
-    public void imageLoaderTrimMemoryRespectsSeverityLevels() throws Exception {
-        ImageLoader loader = allocateImageLoaderWithCaches();
-        LruCache<BitmapDrawable> memCache = getCache(loader, "memCache");
-        LruCache<BitmapDrawable> smallCache = getCache(loader, "smallImagesMemCache");
-        LruCache<BitmapDrawable> wallpaperCache = getCache(loader, "wallpaperMemCache");
-        LruCache<BitmapDrawable> lottieCache = getCache(loader, "lottieMemCache");
+    private static final String[] PHOTO_COLUMNS = new String[] {
+            MediaStore.Images.Media._ID,
+            MediaStore.Images.Media.BUCKET_ID,
+            MediaStore.Images.Media.BUCKET_DISPLAY_NAME,
+            MediaStore.Images.Media.DATA,
+            MediaStore.Images.Media.DATE_MODIFIED,
+            MediaStore.Images.Media.ORIENTATION,
+            MediaStore.Images.Media.WIDTH,
+            MediaStore.Images.Media.HEIGHT,
+            MediaStore.Images.Media.SIZE
+    };
 
-        BitmapDrawable d1 = new BitmapDrawable(RuntimeEnvironment.getApplication().getResources(), Bitmap.createBitmap(4, 4, Bitmap.Config.ARGB_8888));
-        BitmapDrawable d2 = new BitmapDrawable(RuntimeEnvironment.getApplication().getResources(), Bitmap.createBitmap(4, 4, Bitmap.Config.ARGB_8888));
-        memCache.put("a", d1);
-        memCache.put("b", d2);
-        smallCache.put("s1", d1);
-        smallCache.put("s2", d2);
-        wallpaperCache.put("w1", d1);
-        lottieCache.put("l1", d1);
+    private static final String[] VIDEO_COLUMNS = new String[] {
+            MediaStore.Video.Media._ID,
+            MediaStore.Video.Media.BUCKET_ID,
+            MediaStore.Video.Media.BUCKET_DISPLAY_NAME,
+            MediaStore.Video.Media.DATA,
+            MediaStore.Video.Media.DATE_MODIFIED,
+            MediaStore.Video.Media.DURATION,
+            MediaStore.Video.Media.WIDTH,
+            MediaStore.Video.Media.HEIGHT,
+            MediaStore.Video.Media.SIZE
+    };
 
-        // UI_HIDDEN must not evict wallpaper, lottie, or mem caches.
-        loader.trimMemory(ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN);
-        assertNotNull(wallpaperCache.get("w1"));
-        assertNotNull(lottieCache.get("l1"));
-        assertEquals(2, memCache.size());
-        assertEquals(2, smallCache.size());
+    private Context previousContext;
+    private Handler previousHandler;
 
-        // BACKGROUND / RUNNING_LOW evicts lottie and halves mem caches, preserving wallpaper.
-        loader.trimMemory(ComponentCallbacks2.TRIM_MEMORY_BACKGROUND);
-        assertNotNull(wallpaperCache.get("w1"));
-        assertNull(lottieCache.get("l1"));
-        assertEquals(1, memCache.size());
-        assertEquals(1, smallCache.size());
+    @Before
+    public void setUp() {
+        previousContext = ApplicationLoader.applicationContext;
+        previousHandler = ApplicationLoader.applicationHandler;
+        Application app = RuntimeEnvironment.getApplication();
+        ApplicationLoader.applicationContext = app;
+        ApplicationLoader.applicationHandler = new Handler(Looper.getMainLooper());
+        resetLegacyGalleryState();
+    }
 
-        // RUNNING_CRITICAL / MODERATE clears everything including wallpaper.
-        loader.trimMemory(ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL);
-        assertNull(wallpaperCache.get("w1"));
-        assertEquals(0, memCache.size());
-        assertEquals(0, smallCache.size());
+    @After
+    public void tearDown() {
+        resetLegacyGalleryState();
+        ApplicationLoader.applicationContext = previousContext;
+        ApplicationLoader.applicationHandler = previousHandler;
+    }
+
+    private void resetLegacyGalleryState() {
+        MediaController.allMediaAlbumEntry = null;
+        MediaController.allPhotosAlbumEntry = null;
+        MediaController.allVideosAlbumEntry = null;
+        MediaController.allMediaAlbums = new ArrayList<>();
+        MediaController.allPhotoAlbums = new ArrayList<>();
+        ReflectionHelpers.setStaticField(MediaController.class, "legacyAlbumsDirty", false);
+        ReflectionHelpers.setStaticField(MediaController.class, "galleryLoadInProgress", false);
+        ReflectionHelpers.setStaticField(MediaController.class, "galleryReloadPending", false);
+        ArrayList<?> pending = ReflectionHelpers.getStaticField(MediaController.class, "pendingGalleryGuids");
+        if (pending != null) {
+            pending.clear();
+        }
     }
 
     @Test
-    public void deletePickedCacheFilesRemovesTempFilesAndIgnoresInvalidPaths() throws Exception {
-        File dir = RuntimeEnvironment.getApplication().getCacheDir();
-        File f1 = File.createTempFile("picked_test_1_", ".jpg", dir);
-        File f2 = File.createTempFile("picked_test_2_", ".mp4", dir);
-        assertTrue(f1.exists());
-        assertTrue(f2.exists());
+    public void shouldLoadLegacyGalleryPolicyChecksPermissionCacheAndDirty() {
+        assertFalse(MediaController.shouldLoadLegacyGallery(false, false, false));
+        assertFalse(MediaController.shouldLoadLegacyGallery(false, true, false));
+        assertFalse(MediaController.shouldLoadLegacyGallery(true, true, false));
 
-        MediaController.deletePickedCacheFiles(Arrays.asList(f1.getAbsolutePath(), null, "", f2.getAbsolutePath(), new File(dir, "missing_file.tmp").getAbsolutePath()));
-        assertFalse(f1.exists());
-        assertFalse(f2.exists());
+        assertTrue(MediaController.shouldLoadLegacyGallery(false, false, true));
+        assertTrue(MediaController.shouldLoadLegacyGallery(false, true, true));
+        assertFalse(MediaController.shouldLoadLegacyGallery(true, false, true));
+        assertTrue(MediaController.shouldLoadLegacyGallery(true, true, true));
     }
 
     @Test
-    public void pickedFileSizeLimitUsesDefaultForInvalidAccount() {
-        assertEquals(FileLoader.DEFAULT_MAX_FILE_SIZE, MediaController.getPickedFileSizeLimit(-1));
-        assertEquals(FileLoader.DEFAULT_MAX_FILE_SIZE, MediaController.getPickedFileSizeLimit(UserConfig.MAX_ACCOUNT_COUNT + 1));
+    public void dirtyFlagCausesLoadGalleryPhotosAlbumsToReloadInsteadOfReturningStaleCache() throws Exception {
+        MediaController.PhotoEntry stalePhoto = new MediaController.PhotoEntry(1, 101, 1000L, "/sdcard/DCIM/Camera/stale.jpg", 0, 0, false, 100, 100, 100);
+        MediaController.AlbumEntry staleAlbum = new MediaController.AlbumEntry(0, "All Media", stalePhoto);
+        staleAlbum.addPhoto(stalePhoto);
+        MediaController.allMediaAlbumEntry = staleAlbum;
+        MediaController.allMediaAlbums = new ArrayList<>();
+        MediaController.allMediaAlbums.add(staleAlbum);
+        MediaController.allPhotoAlbums = new ArrayList<>();
+
+        AtomicInteger cachedCallbacks = new AtomicInteger();
+        NotificationCenter.NotificationCenterDelegate cachedObserver = (id, account, args) -> {
+            if (id == NotificationCenter.albumsDidLoad && ((Integer) args[0]) == 77) {
+                cachedCallbacks.incrementAndGet();
+            }
+        };
+        NotificationCenter.getGlobalInstance().addObserver(cachedObserver, NotificationCenter.albumsDidLoad);
+        try {
+            // Clean cache returns immediately without starting background load.
+            MediaController.loadGalleryPhotosAlbums(77);
+            shadowOf(Looper.getMainLooper()).idle();
+            assertEquals(1, cachedCallbacks.get());
+            assertFalse((Boolean) ReflectionHelpers.getStaticField(MediaController.class, "galleryLoadInProgress"));
+        } finally {
+            NotificationCenter.getGlobalInstance().removeObserver(cachedObserver, NotificationCenter.albumsDidLoad);
+        }
+
+        // Mark dirty (e.g. MediaStore changed while shared PagedGalleryIndex was active).
+        MediaController.markLegacyGalleryDirty();
+        assertTrue(MediaController.isLegacyGalleryDirty());
+
+        CountDownLatch reloadLatch = new CountDownLatch(1);
+        NotificationCenter.NotificationCenterDelegate reloadObserver = (id, account, args) -> {
+            if (id == NotificationCenter.albumsDidLoad && ((Integer) args[0]) == 78) {
+                reloadLatch.countDown();
+            }
+        };
+        NotificationCenter.getGlobalInstance().addObserver(reloadObserver, NotificationCenter.albumsDidLoad);
+        try {
+            int beforeGen = ReflectionHelpers.getStaticField(MediaController.class, "galleryLoadGeneration");
+            MediaController.loadGalleryPhotosAlbums(78);
+            int afterGen = ReflectionHelpers.getStaticField(MediaController.class, "galleryLoadGeneration");
+            assertEquals("Dirty cache must trigger a new background load generation", beforeGen + 1, afterGen);
+            assertFalse("Dirty flag must be cleared once reload starts", MediaController.isLegacyGalleryDirty());
+
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+            while (reloadLatch.getCount() > 0 && System.nanoTime() < deadline) {
+                shadowOf(Looper.getMainLooper()).idle();
+                Thread.sleep(10);
+            }
+            assertEquals("Reload should finish and broadcast albumsDidLoad", 0, reloadLatch.getCount());
+        } finally {
+            NotificationCenter.getGlobalInstance().removeObserver(reloadObserver, NotificationCenter.albumsDidLoad);
+        }
     }
 
-    private static ImageLoader allocateImageLoaderWithCaches() throws Exception {
-        Class<?> unsafeClass = Class.forName("sun.misc.Unsafe");
-        Field theUnsafe = unsafeClass.getDeclaredField("theUnsafe");
-        theUnsafe.setAccessible(true);
-        Object unsafe = theUnsafe.get(null);
-        Method allocateInstance = unsafeClass.getMethod("allocateInstance", Class.class);
-        ImageLoader loader = (ImageLoader) allocateInstance.invoke(unsafe, ImageLoader.class);
-        setField(loader, "memCache", new LruCache<BitmapDrawable>(2));
-        setField(loader, "smallImagesMemCache", new LruCache<BitmapDrawable>(2));
-        setField(loader, "wallpaperMemCache", new LruCache<BitmapDrawable>(2));
-        setField(loader, "lottieMemCache", new LruCache<BitmapDrawable>(2));
-        return loader;
+    @Test
+    public void twoStageCursorCollectionLoadsInitialBatchThenExpandsUpToMaxLimit() {
+        assertEquals(1000, MediaController.INITIAL_GALLERY_ENTRIES_PER_TYPE);
+        assertEquals(5000, MediaController.MAX_GALLERY_ENTRIES_PER_TYPE);
+
+        MatrixCursor photosStage1 = buildPhotoCursor(1200);
+        MatrixCursor videosStage1 = buildVideoCursor(150);
+        MediaController.GalleryBatchResult stage1 = MediaController.collectGalleryBatchFromCursors(
+                photosStage1,
+                videosStage1,
+                MediaController.INITIAL_GALLERY_ENTRIES_PER_TYPE,
+                "/sdcard/DCIM/Camera/",
+                false,
+                "All Photos",
+                "All Media",
+                "All Videos");
+        assertNotNull(stage1.allPhotosAlbum);
+        assertNotNull(stage1.allVideosAlbum);
+        assertNotNull(stage1.allMediaAlbum);
+        assertEquals(1000, stage1.allPhotosAlbum.photos.size());
+        assertEquals(150, stage1.allVideosAlbum.photos.size());
+        assertEquals(1150, stage1.allMediaAlbum.photos.size());
+        assertTrue("Stage 1 must signal hasMore when cursor exceeds initial limit", stage1.hasMore);
+
+        MatrixCursor photosStage2 = buildPhotoCursor(1200);
+        MatrixCursor videosStage2 = buildVideoCursor(150);
+        MediaController.GalleryBatchResult stage2 = MediaController.collectGalleryBatchFromCursors(
+                photosStage2,
+                videosStage2,
+                MediaController.MAX_GALLERY_ENTRIES_PER_TYPE,
+                "/sdcard/DCIM/Camera/",
+                false,
+                "All Photos",
+                "All Media",
+                "All Videos");
+        assertEquals(1200, stage2.allPhotosAlbum.photos.size());
+        assertEquals(150, stage2.allVideosAlbum.photos.size());
+        assertEquals(1350, stage2.allMediaAlbum.photos.size());
+        assertFalse("Stage 2 should not signal hasMore when all items fit within max limit", stage2.hasMore);
     }
 
-    @SuppressWarnings("unchecked")
-    private static LruCache<BitmapDrawable> getCache(ImageLoader loader, String name) throws Exception {
-        Field f = ImageLoader.class.getDeclaredField(name);
-        f.setAccessible(true);
-        return (LruCache<BitmapDrawable>) f.get(loader);
+    @Test
+    public void twoStageCursorCollectionSkipsSecondStageForSmallLibrariesAndCapsAtMax() {
+        MatrixCursor smallPhotos = buildPhotoCursor(25);
+        MatrixCursor smallVideos = buildVideoCursor(10);
+        MediaController.GalleryBatchResult smallResult = MediaController.collectGalleryBatchFromCursors(
+                smallPhotos,
+                smallVideos,
+                MediaController.INITIAL_GALLERY_ENTRIES_PER_TYPE,
+                "/sdcard/DCIM/Camera/",
+                false,
+                "All Photos",
+                "All Media",
+                "All Videos");
+        assertEquals(35, smallResult.allMediaAlbum.photos.size());
+        assertFalse(smallResult.hasMore);
+
+        MatrixCursor hugePhotos = buildPhotoCursor(5200);
+        MediaController.GalleryBatchResult cappedResult = MediaController.collectGalleryBatchFromCursors(
+                hugePhotos,
+                null,
+                MediaController.MAX_GALLERY_ENTRIES_PER_TYPE,
+                "/sdcard/DCIM/Camera/",
+                false,
+                "All Photos",
+                "All Media",
+                "All Videos");
+        assertEquals(MediaController.MAX_GALLERY_ENTRIES_PER_TYPE, cappedResult.allPhotosAlbum.photos.size());
+        assertEquals(MediaController.MAX_GALLERY_ENTRIES_PER_TYPE, cappedResult.allMediaAlbum.photos.size());
+        assertTrue(cappedResult.hasMore);
     }
 
-    private static void setField(Object target, String name, Object value) throws Exception {
-        Field f = target.getClass().getDeclaredField(name);
-        f.setAccessible(true);
-        f.set(target, value);
+    private static MatrixCursor buildPhotoCursor(int count) {
+        MatrixCursor cursor = new MatrixCursor(PHOTO_COLUMNS, count);
+        for (int i = 0; i < count; i++) {
+            int id = count - i;
+            cursor.addRow(new Object[] {
+                    id,
+                    10,
+                    "Camera",
+                    "/sdcard/DCIM/Camera/IMG_" + id + ".jpg",
+                    1_700_000_000L - i,
+                    0,
+                    1080,
+                    1920,
+                    102400L
+            });
+        }
+        return cursor;
+    }
+
+    private static MatrixCursor buildVideoCursor(int count) {
+        MatrixCursor cursor = new MatrixCursor(VIDEO_COLUMNS, count);
+        for (int i = 0; i < count; i++) {
+            int id = 100_000 + count - i;
+            cursor.addRow(new Object[] {
+                    id,
+                    10,
+                    "Camera",
+                    "/sdcard/DCIM/Camera/VID_" + id + ".mp4",
+                    1_700_000_000L - i,
+                    5000L,
+                    1080,
+                    1920,
+                    512000L
+            });
+        }
+        return cursor;
     }
 }
