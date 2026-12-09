@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="ProRoundVideoBitrateAuto">Авто (рекомендуется)</string>
+    <string name="ProRoundVideoQualityHeader">Улучшение качества</string>
+    <string name="ProRoundVideoShaderEnhancement">Улучшение изображения (шейдер)</string>
+    <string name="ProRoundVideoLowLightAdaptiveFps">Адаптивный FPS в темноте</string>
+    <string name="ProRoundVideoEffectiveInfo">Фактически: %1$d×%1$d, %2$d fps, %3$s, %4$s</string>
+    <string name="ProRoundVideoMbpsFormat">%1$s Мбит/с</string>
+</resources>

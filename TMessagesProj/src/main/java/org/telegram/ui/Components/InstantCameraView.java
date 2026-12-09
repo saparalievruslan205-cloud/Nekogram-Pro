@@ -127,6 +127,7 @@ import javax.microedition.khronos.egl.EGLDisplay;
 import javax.microedition.khronos.egl.EGLSurface;
 
 import tw.nekomimi.nekogram.NekoConfig;
+import tw.nekomimi.nekogram.mediaquality.MediaQualityPolicy;
 import tw.nekomimi.nekogram.roundvideo.RoundVideoEncoderTuning;
 import tw.nekomimi.nekogram.roundvideo.RoundVideoGlShader;
 import tw.nekomimi.nekogram.roundvideo.RoundVideoQualityConfig;
@@ -791,8 +792,10 @@ public class InstantCameraView extends InstantCameraViewBase implements Notifica
             if (bothCameras) {
                 for (int a = 0; a < 2; ++a) {
                     if (camera2Sessions[a] == null) {
-                        camera2Sessions[a] = Camera2Session.create(a == 0, MessagesController.getInstance(UserConfig.selectedAccount).roundVideoSize, MessagesController.getInstance(UserConfig.selectedAccount).roundVideoSize);
+                        int legacyCameraSize = resolveLegacyCameraTargetSize();
+                        camera2Sessions[a] = Camera2Session.create(a == 0, legacyCameraSize, legacyCameraSize);
                         if (camera2Sessions[a] != null) {
+                            camera2Sessions[a].setRoundVideoMode(true);
                             camera2Sessions[a].setRecordingVideo(true);
                             previewSize[a] = new Size(camera2Sessions[a].getPreviewWidth(), camera2Sessions[a].getPreviewHeight());
                         }
@@ -811,8 +814,10 @@ public class InstantCameraView extends InstantCameraViewBase implements Notifica
                 }
                 if (camera2SessionCurrent == null) return;
             } else {
-                camera2SessionCurrent = camera2Sessions[isFrontface ? 0 : 1] = Camera2Session.create(isFrontface, MessagesController.getInstance(UserConfig.selectedAccount).roundVideoSize, MessagesController.getInstance(UserConfig.selectedAccount).roundVideoSize);
+                int legacyCameraSize = resolveLegacyCameraTargetSize();
+                camera2SessionCurrent = camera2Sessions[isFrontface ? 0 : 1] = Camera2Session.create(isFrontface, legacyCameraSize, legacyCameraSize);
                 if (camera2SessionCurrent == null) return;
+                camera2SessionCurrent.setRoundVideoMode(true);
                 camera2SessionCurrent.setRecordingVideo(true);
                 previewSize[0] = new Size(camera2SessionCurrent.getPreviewWidth(), camera2SessionCurrent.getPreviewHeight());
             }
@@ -1184,12 +1189,14 @@ public class InstantCameraView extends InstantCameraViewBase implements Notifica
                     camera2SessionCurrent = null;
                     camera2Sessions[isFrontface ? 1 : 0] = null;
                 }
-                camera2SessionCurrent = camera2Sessions[isFrontface ? 0 : 1] = Camera2Session.create(isFrontface, MessagesController.getInstance(UserConfig.selectedAccount).roundVideoSize, MessagesController.getInstance(UserConfig.selectedAccount).roundVideoSize);
+                int legacyCameraSize = resolveLegacyCameraTargetSize();
+                camera2SessionCurrent = camera2Sessions[isFrontface ? 0 : 1] = Camera2Session.create(isFrontface, legacyCameraSize, legacyCameraSize);
                 if (camera2SessionCurrent == null) {
                     legacyCameraSwitchAwaitingFrame = false;
                     logLegacyCameraSwitchStage("failed: Camera2Session.create returned null");
                     return;
                 }
+                camera2SessionCurrent.setRoundVideoMode(true);
                 camera2SessionCurrent.setRecordingVideo(true);
                 previewSize[0] = new Size(camera2SessionCurrent.getPreviewWidth(), camera2SessionCurrent.getPreviewHeight());
                 cameraThread.setCurrentSession(camera2SessionCurrent);
@@ -1948,12 +1955,12 @@ public class InstantCameraView extends InstantCameraViewBase implements Notifica
                 int texH = activeSize != null ? activeSize.getHeight() : surfaceHeight;
                 GLES20.glUniform2f(
                         enhanceTexelSizeHandle,
-                        RoundVideoGlShader.safeTexelStep(texW),
-                        RoundVideoGlShader.safeTexelStep(texH)
+                        RoundVideoGlShader.scaledTexelStep(texW, surfaceWidth),
+                        RoundVideoGlShader.scaledTexelStep(texH, surfaceHeight)
                 );
             }
             if (enhanceStrengthHandle >= 0) {
-                GLES20.glUniform1f(enhanceStrengthHandle, 1.0f);
+                GLES20.glUniform1f(enhanceStrengthHandle, RoundVideoQualityConfig.getShaderStrength());
             }
 
             GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4);
@@ -2314,6 +2321,8 @@ public class InstantCameraView extends InstantCameraViewBase implements Notifica
         private int enhanceStrengthHandle = -1;
         private int appliedEncoderProfile;
         private int appliedEncoderLevel;
+        private long lastEncodedVideoPtsUs = Long.MIN_VALUE;
+        private int nonMonotonicVideoPts;
         private int zeroTimeStamps;
         private Integer lastCameraId = 0;
         private InstantCameraVideoEncoderOverlayHelper overlayHelper;
@@ -2447,9 +2456,12 @@ public class InstantCameraView extends InstantCameraViewBase implements Notifica
             }
 
             started = true;
-            int resolution = MessagesController.getInstance(currentAccount).roundVideoSize;
+            boolean maxQualitySending = MediaQualityPolicy.isMaxQualitySendingActive();
+            int resolution = resolveLegacyRoundVideoSize(maxQualitySending);
             int bitrate = MessagesController.getInstance(currentAccount).roundVideoBitrate * 1024;
-            if (RoundVideoQualityConfig.isEnabled()) {
+            if (maxQualitySending) {
+                bitrate = MediaQualityPolicy.resolveRoundVideoBitrate(true, bitrate, FRAME_RATE);
+            } else if (RoundVideoQualityConfig.isEnabled()) {
                 bitrate = RoundVideoEncoderTuning.computeRecommendedBitrate(bitrate, resolution, FRAME_RATE);
             }
             AndroidUtilities.runOnUIThread(() -> {
@@ -2781,12 +2793,12 @@ public class InstantCameraView extends InstantCameraViewBase implements Notifica
                     int oldH = oldTexturePreviewSize != null ? oldTexturePreviewSize.getHeight() : videoHeight;
                     GLES20.glUniform2f(
                             enhanceTexelSizeHandle,
-                            RoundVideoGlShader.safeTexelStep(oldW),
-                            RoundVideoGlShader.safeTexelStep(oldH)
+                            RoundVideoGlShader.scaledTexelStep(oldW, videoWidth),
+                            RoundVideoGlShader.scaledTexelStep(oldH, videoHeight)
                     );
                 }
                 if (enhanceStrengthHandle >= 0) {
-                    GLES20.glUniform1f(enhanceStrengthHandle, 1.0f);
+                    GLES20.glUniform1f(enhanceStrengthHandle, RoundVideoQualityConfig.getShaderStrength());
                 }
                 GLES20.glVertexAttribPointer(textureHandle, 2, GLES20.GL_FLOAT, false, 8, oldTextureBuffer);
 
@@ -2814,12 +2826,12 @@ public class InstantCameraView extends InstantCameraViewBase implements Notifica
                 int texH = activePreviewSize != null ? activePreviewSize.getHeight() : videoHeight;
                 GLES20.glUniform2f(
                         enhanceTexelSizeHandle,
-                        RoundVideoGlShader.safeTexelStep(texW),
-                        RoundVideoGlShader.safeTexelStep(texH)
+                        RoundVideoGlShader.scaledTexelStep(texW, videoWidth),
+                        RoundVideoGlShader.scaledTexelStep(texH, videoHeight)
                 );
             }
             if (enhanceStrengthHandle >= 0) {
-                GLES20.glUniform1f(enhanceStrengthHandle, 1.0f);
+                GLES20.glUniform1f(enhanceStrengthHandle, RoundVideoQualityConfig.getShaderStrength());
             }
 
             final int tex = cameraTexture[surfaceIndex];
@@ -3098,22 +3110,21 @@ public class InstantCameraView extends InstantCameraViewBase implements Notifica
             if (videoEncoder != null) {
                 try {
                     videoEncoder.stop();
-                    videoEncoder.release();
-                    videoEncoder = null;
                 } catch (Exception e) {
                     FileLog.e(e);
                 }
+                RoundVideoEncoderTuning.releaseCodecQuietly(videoEncoder);
+                videoEncoder = null;
             }
             if (audioEncoder != null) {
                 try {
                     audioEncoder.stop();
-                    audioEncoder.release();
-                    audioEncoder = null;
-
-                    setBluetoothScoOn(false);
                 } catch (Exception e) {
                     FileLog.e(e);
                 }
+                RoundVideoEncoderTuning.releaseCodecQuietly(audioEncoder);
+                audioEncoder = null;
+                setBluetoothScoOn(false);
             }
             if (previewFile != null) {
                 previewFile.delete();
@@ -3143,6 +3154,36 @@ public class InstantCameraView extends InstantCameraViewBase implements Notifica
                     }
                 }
                 FileLog.d("InstantCamera handleStopRecording finish muxer");
+                if (BuildVars.LOGS_ENABLED && fileToWrite != null) {
+                    Size activeIn = (previewSize != null && previewSize.length > 0) ? previewSize[0] : null;
+                    String inStr = activeIn != null ? (activeIn.getWidth() + "x" + activeIn.getHeight()) : "unknown";
+                    Camera2Session c2 = useCamera2 ? camera2SessionCurrent : null;
+                    String fpsStr = (c2 != null && c2.getLastSelectedFpsRange() != null)
+                            ? c2.getLastSelectedFpsRange().toString()
+                            : "default";
+                    long durMs = Math.max(0L, recordedTime);
+                    long actualBps = (durMs > 0 && fileToWrite.exists())
+                            ? (fileToWrite.length() * 8_000L / durMs)
+                            : 0L;
+                    boolean ispEnabled = c2 != null
+                            ? c2.wasIspTuningApplied()
+                            : RoundVideoQualityConfig.isEnabled();
+                    boolean ispFallback = c2 != null && c2.isIspTuningDisabled();
+                    FileLog.d(RoundVideoEncoderTuning.formatRecordingSummary(
+                            "legacy",
+                            useCamera2 ? 2 : 1,
+                            inStr,
+                            videoWidth,
+                            videoHeight,
+                            fpsStr,
+                            RoundVideoEncoderTuning.formatProfileLevel(appliedEncoderProfile, appliedEncoderLevel),
+                            videoBitrate,
+                            actualBps,
+                            ispEnabled,
+                            ispFallback,
+                            nonMonotonicVideoPts
+                    ));
+                }
                 if (writingToDifferentFile) {
                     if (videoFile.exists()) {
                         try {
@@ -3373,7 +3414,12 @@ public class InstantCameraView extends InstantCameraViewBase implements Notifica
                 audioFormat.setString(MediaFormat.KEY_MIME, AUDIO_MIME_TYPE);
                 audioFormat.setInteger(MediaFormat.KEY_SAMPLE_RATE, audioSampleRate);
                 audioFormat.setInteger(MediaFormat.KEY_CHANNEL_COUNT, 1);
-                audioFormat.setInteger(MediaFormat.KEY_BIT_RATE, MessagesController.getInstance(currentAccount).roundAudioBitrate * 1024);
+                boolean maxQualitySending = MediaQualityPolicy.isMaxQualitySendingActive();
+                int targetAudioBitrate = MediaQualityPolicy.resolveRoundVideoAudioBitrate(
+                        maxQualitySending,
+                        MessagesController.getInstance(currentAccount).roundAudioBitrate * 1024
+                );
+                audioFormat.setInteger(MediaFormat.KEY_BIT_RATE, targetAudioBitrate);
                 audioFormat.setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, 2048 * AudioBufferInfo.MAX_SAMPLES);
 
                 audioEncoder = MediaCodec.createEncoderByType(AUDIO_MIME_TYPE);
@@ -3382,20 +3428,28 @@ public class InstantCameraView extends InstantCameraViewBase implements Notifica
 
                 firstEncode = true;
 
+                boolean qualityEnabled = RoundVideoQualityConfig.isEnabled() || maxQualitySending;
+                int iFrameInterval = RoundVideoEncoderTuning.recommendedIFrameIntervalSeconds(
+                        FRAME_RATE,
+                        qualityEnabled
+                );
                 RoundVideoEncoderTuning.ConfiguredCodec<MediaCodec> configuredVideo =
                         RoundVideoEncoderTuning.createAndConfigureAvcEncoder(
                                 videoWidth,
                                 videoHeight,
                                 videoBitrate,
                                 FRAME_RATE,
-                                IFRAME_INTERVAL,
-                                RoundVideoQualityConfig.isEnabled(),
+                                iFrameInterval,
+                                qualityEnabled,
+                                true,
                                 false,
                                 FileLog::d
                         );
                 videoEncoder = configuredVideo.codec;
                 appliedEncoderProfile = configuredVideo.attempt.profile;
                 appliedEncoderLevel = configuredVideo.attempt.level;
+                lastEncodedVideoPtsUs = Long.MIN_VALUE;
+                nonMonotonicVideoPts = 0;
                 if (BuildVars.LOGS_ENABLED) {
                     FileLog.d("InstantCamera video encoder configured: codec=" + videoEncoder.getName()
                             + ", tier=" + configuredVideo.attempt.tier
@@ -3444,6 +3498,10 @@ public class InstantCameraView extends InstantCameraViewBase implements Notifica
                     NotificationCenter.getInstance(currentAccount).postNotificationName(NotificationCenter.recordStarted, recordingGuid, false);
                 });
             } catch (Exception ioe) {
+                RoundVideoEncoderTuning.releaseCodecQuietly(videoEncoder);
+                videoEncoder = null;
+                RoundVideoEncoderTuning.releaseCodecQuietly(audioEncoder);
+                audioEncoder = null;
                 throw new RuntimeException(ioe);
             }
 
@@ -3591,6 +3649,12 @@ public class InstantCameraView extends InstantCameraViewBase implements Notifica
                 } else if (encoderStatus == MediaCodec.INFO_OUTPUT_BUFFERS_CHANGED) {
                 } else if (encoderStatus == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
                     MediaFormat newFormat = videoEncoder.getOutputFormat();
+                    if (newFormat.containsKey(MediaFormat.KEY_PROFILE)) {
+                        appliedEncoderProfile = newFormat.getInteger(MediaFormat.KEY_PROFILE);
+                        appliedEncoderLevel = newFormat.containsKey(MediaFormat.KEY_LEVEL)
+                                ? newFormat.getInteger(MediaFormat.KEY_LEVEL)
+                                : appliedEncoderLevel;
+                    }
                     if (videoTrackIndex == -5) {
                         videoTrackIndex = mediaMuxer.addTrack(newFormat, false);
                         if (newFormat.containsKey(MediaFormat.KEY_PREPEND_HEADER_TO_SYNC_FRAMES) && newFormat.getInteger(MediaFormat.KEY_PREPEND_HEADER_TO_SYNC_FRAMES) == 1) {
@@ -3607,6 +3671,17 @@ public class InstantCameraView extends InstantCameraViewBase implements Notifica
                     }
                     if (videoBufferInfo.size > 1) {
                         if ((videoBufferInfo.flags & MediaCodec.BUFFER_FLAG_CODEC_CONFIG) == 0) {
+                            long ptsUs = videoBufferInfo.presentationTimeUs;
+                            if (lastEncodedVideoPtsUs != Long.MIN_VALUE && ptsUs < lastEncodedVideoPtsUs) {
+                                nonMonotonicVideoPts++;
+                                if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q && nonMonotonicVideoPts == 1) {
+                                    RoundVideoQualityConfig.markHighProfileNonMonotonicPtsDetected();
+                                    FileLog.d("InstantCamera non-monotonic video PTS on API " + Build.VERSION.SDK_INT
+                                            + " (ptsUs=" + ptsUs + " < last=" + lastEncodedVideoPtsUs
+                                            + "); future recordings will avoid High profile");
+                                }
+                            }
+                            lastEncodedVideoPtsUs = Math.max(lastEncodedVideoPtsUs, ptsUs);
                             if (prependHeaderSize != 0 && (videoBufferInfo.flags & MediaCodec.BUFFER_FLAG_KEY_FRAME) != 0) {
                                 videoBufferInfo.offset += prependHeaderSize;
                                 videoBufferInfo.size -= prependHeaderSize;
@@ -3782,6 +3857,25 @@ public class InstantCameraView extends InstantCameraViewBase implements Notifica
                 super.finalize();
             }
         }
+    }
+
+    private int resolveLegacyRoundVideoSize(boolean maxQualitySending) {
+        int serverSize = MessagesController.getInstance(currentAccount).roundVideoSize;
+        if (!maxQualitySending) {
+            return serverSize;
+        }
+        boolean supports640 = RoundVideoEncoderTuning.isSquareSizeAndRateSupported(640, 30);
+        boolean supports512 = !supports640 && RoundVideoEncoderTuning.isSquareSizeAndRateSupported(512, 30);
+        return MediaQualityPolicy.selectRoundVideoSize(true, serverSize, supports640, supports512);
+    }
+
+    private int resolveLegacyCameraTargetSize() {
+        boolean maxQualitySending = MediaQualityPolicy.isMaxQualitySendingActive();
+        if (!maxQualitySending) {
+            return MessagesController.getInstance(UserConfig.selectedAccount).roundVideoSize;
+        }
+        int targetSize = resolveLegacyRoundVideoSize(true);
+        return Math.max(MediaQualityPolicy.ROUND_VIDEO_MAX_QUALITY_MIN_CAMERA_SIZE, targetSize);
     }
 
     private String createFragmentShader(Size previewSize) {

@@ -17,10 +17,15 @@ import androidx.media3.common.PlaybackException;
 import androidx.media3.common.Player;
 import androidx.media3.exoplayer.ExoPlayer;
 
+import org.telegram.messenger.BuildVars;
+import org.telegram.messenger.FileLog;
+
 import java.io.File;
 import java.io.IOException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+
+import tw.nekomimi.nekogram.roundvideo.RoundVideoEncoderTuning;
 
 /**
  * Records, previews, trims and produces a Telegram-style round video.
@@ -33,6 +38,10 @@ public final class RoundVideoSession {
 
     /** Square resolution written by the video encoder. */
     public enum OutputResolution {
+        /** 640 x 640 output (Pro). */
+        P640(640),
+        /** 512 x 512 output (Pro). */
+        P512(512),
         /** 480 x 480 output. */
         P480(480),
         /** 360 x 360 output. */
@@ -217,6 +226,7 @@ public final class RoundVideoSession {
         private CameraResolution cameraResolution;
         private FrameRate frameRate;
         private int videoBitrate;
+        private int audioBitrate = RoundVideoCodecRecorder.AUDIO_BIT_RATE;
         private long maximumDurationMs = DEFAULT_MAXIMUM_DURATION_MS;
         private boolean compositionEnabled = true;
         private Listener listener;
@@ -244,6 +254,12 @@ public final class RoundVideoSession {
         /** Sets the required AVC bitrate in bits per second. */
         public @NonNull Builder setVideoBitrate(int bitrate) {
             videoBitrate = bitrate;
+            return this;
+        }
+
+        /** Sets the AAC audio bitrate in bits per second. */
+        public @NonNull Builder setAudioBitrate(int bitrate) {
+            audioBitrate = bitrate > 0 ? bitrate : RoundVideoCodecRecorder.AUDIO_BIT_RATE;
             return this;
         }
 
@@ -608,6 +624,7 @@ public final class RoundVideoSession {
                 previewView,
                 outputResolution,
                 videoBitrate,
+                builder.audioBitrate,
                 requestedCameraResolution,
                 requestedFrameRate,
                 compositionEnabled,
@@ -1324,6 +1341,32 @@ public final class RoundVideoSession {
                         + ", size=" + file.length()
                         + ", hasAudio=" + hasAudio);
                 logSummary("completed");
+                if (BuildVars.LOGS_ENABLED) {
+                    android.util.Size inSize = cameraController.getRecordingSize();
+                    String inStr = inSize != null
+                            ? (inSize.getWidth() + "x" + inSize.getHeight())
+                            : "unknown";
+                    android.util.Range<Integer> fpsRange = cameraController.getActiveFpsRange();
+                    String fpsStr = fpsRange != null ? fpsRange.toString() : "default";
+                    int outSize = outputResolution.getSize();
+                    long actualBps = (durationMs > 0 && file.exists())
+                            ? (file.length() * 8_000L / durationMs)
+                            : 0L;
+                    FileLog.d(RoundVideoEncoderTuning.formatRecordingSummary(
+                            "V2",
+                            2,
+                            inStr,
+                            outSize,
+                            outSize,
+                            fpsStr,
+                            cameraController.getLastAppliedProfileLevel(),
+                            videoBitrate,
+                            actualBps,
+                            cameraController.wasIspTuningApplied(),
+                            cameraController.isIspTuningDisabledForSession(),
+                            cameraController.getTotalNonMonotonicVideoPts()
+                    ));
+                }
                 listener.onCompleted(new Result(
                         generation.id,
                         file,

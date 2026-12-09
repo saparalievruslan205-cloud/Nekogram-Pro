@@ -478,11 +478,38 @@ public class Camera2Session {
     }
 
     private boolean recordingVideo;
+    private boolean roundVideoMode;
+    private boolean lastAppliedIspTuning;
+    private Range<Integer> lastSelectedFpsRange;
+
     public void setRecordingVideo(boolean recording) {
         if (recordingVideo != recording) {
             recordingVideo = recording;
             updateCaptureRequest();
         }
+    }
+
+    public void setRoundVideoMode(boolean roundVideo) {
+        if (roundVideoMode != roundVideo) {
+            roundVideoMode = roundVideo;
+            updateCaptureRequest();
+        }
+    }
+
+    public boolean isRoundVideoMode() {
+        return roundVideoMode;
+    }
+
+    public boolean isIspTuningDisabled() {
+        return ispTuningDisabled;
+    }
+
+    public boolean wasIspTuningApplied() {
+        return lastAppliedIspTuning;
+    }
+
+    public Range<Integer> getLastSelectedFpsRange() {
+        return lastSelectedFpsRange;
     }
 
     private boolean scanningBarcode;
@@ -515,27 +542,37 @@ public class Camera2Session {
 
         boolean appliedIspTuning = false;
         if (recordingVideo) {
-            Range<Integer>[] availableRanges = RoundVideoCameraTuning.getAvailableFpsRanges(cameraCharacteristics);
-            Range<Integer> selectedFps = RoundVideoQualityConfig.isLowLightAdaptiveFpsEnabled()
-                    ? RoundVideoCameraTuning.selectLowLightFriendlyFpsRange(availableRanges, 30)
-                    : RoundVideoCameraTuning.selectStandardFpsRange(availableRanges, 30);
-            if (selectedFps != null) {
-                try {
-                    captureRequestBuilder.set(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, selectedFps);
-                } catch (IllegalArgumentException e) {
-                    FileLog.e("Camera2Session failed setting FPS range " + selectedFps, e);
+            if (roundVideoMode) {
+                Range<Integer>[] availableRanges = RoundVideoCameraTuning.getAvailableFpsRanges(cameraCharacteristics);
+                Range<Integer> selectedFps = RoundVideoQualityConfig.isLowLightAdaptiveFpsEnabled()
+                        ? RoundVideoCameraTuning.selectLowLightFriendlyFpsRange(availableRanges, 30)
+                        : RoundVideoCameraTuning.selectStandardFpsRange(availableRanges, 30);
+                lastSelectedFpsRange = selectedFps;
+                if (selectedFps != null) {
+                    try {
+                        captureRequestBuilder.set(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, selectedFps);
+                    } catch (IllegalArgumentException e) {
+                        FileLog.e("Camera2Session failed setting FPS range " + selectedFps, e);
+                    }
                 }
-            }
-            captureRequestBuilder.set(CaptureRequest.CONTROL_CAPTURE_INTENT, CaptureRequest.CONTROL_CAPTURE_INTENT_VIDEO_RECORD);
-            if (allowIspTuning && !ispTuningDisabled && !scanningBarcode && !nightMode && RoundVideoQualityConfig.isEnabled()) {
-                appliedIspTuning = RoundVideoCameraTuning.applyVideoIspTuning(
-                        captureRequestBuilder,
-                        cameraCharacteristics,
-                        30,
-                        SharedConfig.deviceIsLow()
-                ) != null;
+                captureRequestBuilder.set(CaptureRequest.CONTROL_CAPTURE_INTENT, CaptureRequest.CONTROL_CAPTURE_INTENT_VIDEO_RECORD);
+                if (allowIspTuning && !ispTuningDisabled && !scanningBarcode && !nightMode && RoundVideoQualityConfig.isEnabled()) {
+                    appliedIspTuning = RoundVideoCameraTuning.applyVideoIspTuning(
+                            captureRequestBuilder,
+                            cameraCharacteristics,
+                            30,
+                            SharedConfig.deviceIsLow(),
+                            isFront
+                    ) != null;
+                }
+            } else {
+                Range<Integer> defaultRange = new Range<Integer>(30, 60);
+                lastSelectedFpsRange = defaultRange;
+                captureRequestBuilder.set(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, defaultRange);
+                captureRequestBuilder.set(CaptureRequest.CONTROL_CAPTURE_INTENT, CaptureRequest.CONTROL_CAPTURE_INTENT_VIDEO_RECORD);
             }
         }
+        lastAppliedIspTuning = appliedIspTuning;
 
         if (sensorSize != null && Math.abs(currentZoom - 1f) >= 0.01f) {
             final int centerX = sensorSize.width() / 2;

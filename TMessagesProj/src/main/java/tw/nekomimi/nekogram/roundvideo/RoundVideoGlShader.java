@@ -28,6 +28,11 @@ public final class RoundVideoGlShader {
     public static final String UNIFORM_TEXEL_SIZE = "uTexelSize";
     public static final String UNIFORM_ENHANCE_STRENGTH = "uEnhanceStrength";
 
+    /** Default shader blend strength in {@code [0, 1]} (kept configurable for future UI slider). */
+    public static final float DEFAULT_ENHANCE_STRENGTH = 1.0f;
+    public static final float MIN_TEXEL_STEP_SCALE = 1.0f;
+    public static final float MAX_TEXEL_STEP_SCALE = 2.5f;
+
     private static final String HEADER =
             "#extension GL_OES_EGL_image_external : require\n"
             + "#ifdef GL_FRAGMENT_PRECISION_HIGH\n"
@@ -238,5 +243,30 @@ public final class RoundVideoGlShader {
     /** Returns {@code 1.0f / dimension} when positive, or {@code 0.0f} to prevent NaN/Inf UVs. */
     public static float safeTexelStep(int dimension) {
         return dimension > 0 ? (1.0f / dimension) : 0.0f;
+    }
+
+    /**
+     * Scales the neighbor sampling step proportionally to {@code inputDimension / outputDimension}
+     * clamped to {@code [1.0, 2.5]} texels so denoise/micro-contrast remain effective when
+     * downscaling 720p/1080p camera frames to 480p/640p round videos.
+     */
+    public static float scaledTexelStep(int inputDimension, int outputDimension) {
+        if (inputDimension <= 0) {
+            return 0.0f;
+        }
+        if (outputDimension <= 0) {
+            return 1.0f / inputDimension;
+        }
+        float ratio = (float) inputDimension / (float) outputDimension;
+        float scale = Math.max(MIN_TEXEL_STEP_SCALE, Math.min(MAX_TEXEL_STEP_SCALE, ratio));
+        return scale / inputDimension;
+    }
+
+    /** Clamps shader enhancement strength to {@code [0.0, 1.0]}. */
+    public static float clampStrength(float strength) {
+        if (Float.isNaN(strength) || strength <= 0.0f) {
+            return 0.0f;
+        }
+        return Math.min(1.0f, strength);
     }
 }

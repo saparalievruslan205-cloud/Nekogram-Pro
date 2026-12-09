@@ -27,18 +27,23 @@ import java.util.Objects;
  */
 public final class RoundVideoEncoderTuning {
 
-    /** Hard upper cap keeping a 60-second round video within ~19 MB including audio. */
-    public static final int MAX_BITRATE_BPS = 2_500_000;
+    /** Sentinel bitrate value meaning "Auto (recommended)" calibrated by resolution and FPS. */
+    public static final int BITRATE_AUTO = 0;
+
+    /** Hard upper cap keeping 60-second 480p+/60fps round videos within Telegram size limits. */
+    public static final int MAX_BITRATE_BPS = 4_000_000;
 
     public static final int MIN_BITRATE_360_30 = 1_250_000;
     public static final int MIN_BITRATE_384_30 = 1_450_000;
     public static final int MIN_BITRATE_480_30 = 1_650_000;
-    public static final int MIN_BITRATE_600_30 = 1_850_000;
+    public static final int MIN_BITRATE_512_30 = 1_950_000;
+    public static final int MIN_BITRATE_600_30 = 2_600_000;
 
     public static final int MIN_BITRATE_360_60 = 1_750_000;
     public static final int MIN_BITRATE_384_60 = 1_850_000;
     public static final int MIN_BITRATE_480_60 = 2_050_000;
-    public static final int MIN_BITRATE_600_60 = 2_200_000;
+    public static final int MIN_BITRATE_512_60 = 2_550_000;
+    public static final int MIN_BITRATE_600_60 = 3_400_000;
 
     private RoundVideoEncoderTuning() {
     }
@@ -144,19 +149,14 @@ public final class RoundVideoEncoderTuning {
         }
     }
 
-    /**
-     * Lifts overly low base/server bitrates to a clean floor calibrated for resolution and frame
-     * rate, while strictly clamping output to {@link #MAX_BITRATE_BPS} ({@code 2.5 Mbps}).
-     */
-    public static int computeRecommendedBitrate(
-            int requestedBitrate,
-            int outputSize,
-            int frameRate
-    ) {
+    /** Returns the calibrated Auto bitrate floor for {@code outputSize} and {@code frameRate}. */
+    public static int computeAutoBitrate(int outputSize, int frameRate) {
         boolean highFps = frameRate >= 50;
         int floor;
         if (outputSize >= 600) {
             floor = highFps ? MIN_BITRATE_600_60 : MIN_BITRATE_600_30;
+        } else if (outputSize >= 512) {
+            floor = highFps ? MIN_BITRATE_512_60 : MIN_BITRATE_512_30;
         } else if (outputSize >= 480) {
             floor = highFps ? MIN_BITRATE_480_60 : MIN_BITRATE_480_30;
         } else if (outputSize >= 384) {
@@ -164,8 +164,193 @@ public final class RoundVideoEncoderTuning {
         } else {
             floor = highFps ? MIN_BITRATE_360_60 : MIN_BITRATE_360_30;
         }
-        int effective = requestedBitrate > 0 ? Math.max(requestedBitrate, floor) : floor;
+        return Math.min(floor, MAX_BITRATE_BPS);
+    }
+
+    /** Returns {@code true} for legacy V2 bitrate presets that should migrate to Auto. */
+    public static boolean isLegacyV2AutoMigrationBitrate(int bitrate) {
+        return bitrate <= 0
+                || bitrate == 750_000
+                || bitrate == 1_000_000
+                || bitrate == 1_200_000;
+    }
+
+    /** Normalizes stored V2 bitrate settings, migrating legacy presets (750k/1M/1.2M) to Auto. */
+    public static int normalizeV2ConfiguredBitrate(int storedBitrate) {
+        if (isLegacyV2AutoMigrationBitrate(storedBitrate)) {
+            return BITRATE_AUTO;
+        }
+        return Math.min(storedBitrate, MAX_BITRATE_BPS);
+    }
+
+    /**
+     * Resolves the effective bitrate for the V2 recorder: Auto uses {@link #computeAutoBitrate},
+     * while an explicit user choice is respected as-is (clamped only to {@link #MAX_BITRATE_BPS}).
+     */
+    public static int resolveV2Bitrate(int configuredBitrate, int outputSize, int frameRate) {
+        int normalized = normalizeV2ConfiguredBitrate(configuredBitrate);
+        if (normalized == BITRATE_AUTO) {
+            return computeAutoBitrate(outputSize, frameRate);
+        }
+        return Math.min(normalized, MAX_BITRATE_BPS);
+    }
+
+    /**
+     * Computes the effective bitrate. When {@code enforceFloor} is {@code true} (legacy server
+     * bitrate path), low bitrates are lifted to {@link #computeAutoBitrate}. When {@code false}
+     * (explicit V2 user choice), positive bitrates are kept as-is and only capped at
+     * {@link #MAX_BITRATE_BPS}.
+     */
+    public static int computeEffectiveBitrate(
+            int requestedBitrate,
+            int outputSize,
+            int frameRate,
+            boolean enforceFloor
+    ) {
+        int floor = computeAutoBitrate(outputSize, frameRate);
+        if (requestedBitrate <= 0) {
+            return floor;
+        }
+        int effective = enforceFloor ? Math.max(requestedBitrate, floor) : requestedBitrate;
         return Math.min(effective, MAX_BITRATE_BPS);
+    }
+
+    /**
+     * Lifts overly low base/server bitrates to a clean floor calibrated for resolution and frame
+     * rate, while strictly clamping output to {@link #MAX_BITRATE_BPS}.
+     */
+    public static int computeRecommendedBitrate(
+            int requestedBitrate,
+            int outputSize,
+            int frameRate
+    ) {
+        return computeEffectiveBitrate(requestedBitrate, outputSize, frameRate, true);
+    }
+
+    /**
+     * Recommended keyframe interval in seconds: 2 s at 30 fps when quality enhancements are
+     * enabled (saves ~5-10% bitrate with identical quality; trim/remux re-encodes partial GOPs),
+     * 1 s at 60 fps or when quality enhancements are disabled.
+     */
+    public static int recommendedIFrameIntervalSeconds(int frameRate, boolean qualityEnabled) {
+        if (qualityEnabled && frameRate > 0 && frameRate <= 30) {
+            return 2;
+        }
+        return 1;
+    }
+
+    /** Formats an AVC level constant (e.g. {@code AVCLevel31} -> {@code "L3.1"}). */
+    @NonNull
+    public static String formatLevelName(int level) {
+        switch (level) {
+            case MediaCodecInfo.CodecProfileLevel.AVCLevel3:
+                return "L3.0";
+            case MediaCodecInfo.CodecProfileLevel.AVCLevel31:
+                return "L3.1";
+            case MediaCodecInfo.CodecProfileLevel.AVCLevel32:
+                return "L3.2";
+            case MediaCodecInfo.CodecProfileLevel.AVCLevel4:
+                return "L4.0";
+            case MediaCodecInfo.CodecProfileLevel.AVCLevel41:
+                return "L4.1";
+            case MediaCodecInfo.CodecProfileLevel.AVCLevel42:
+                return "L4.2";
+            case MediaCodecInfo.CodecProfileLevel.AVCLevel5:
+                return "L5.0";
+            case MediaCodecInfo.CodecProfileLevel.AVCLevel51:
+                return "L5.1";
+            case MediaCodecInfo.CodecProfileLevel.AVCLevel52:
+                return "L5.2";
+            default:
+                return level > 0 ? ("0x" + Integer.toHexString(level)) : "default";
+        }
+    }
+
+    /** Formats an AVC profile/level pair (e.g. {@code "High@L3.1"}, {@code "Baseline"}). */
+    @NonNull
+    public static String formatProfileLevel(int profile, int level) {
+        String profileName;
+        if (profile == MediaCodecInfo.CodecProfileLevel.AVCProfileHigh) {
+            profileName = "High";
+        } else if (profile == MediaCodecInfo.CodecProfileLevel.AVCProfileMain) {
+            profileName = "Main";
+        } else if (profile == MediaCodecInfo.CodecProfileLevel.AVCProfileBaseline) {
+            profileName = "Baseline";
+        } else if (profile > 0) {
+            profileName = "0x" + Integer.toHexString(profile);
+        } else {
+            return "Baseline";
+        }
+        if (level > 0) {
+            return profileName + "@" + formatLevelName(level);
+        }
+        return profileName;
+    }
+
+    /**
+     * Pure fallback decision for resolutions above 480: drops back to 480 when the device encoder
+     * reports the requested square size/rate is unsupported.
+     */
+    public static int resolveSupportedSquareSize(int requestedSize, boolean sizeAndRateSupported) {
+        if (requestedSize > 480 && !sizeAndRateSupported) {
+            return 480;
+        }
+        return requestedSize;
+    }
+
+    /** Queries the default AVC encoder's {@link MediaCodecInfo.VideoCapabilities} safely. */
+    public static boolean isSquareSizeAndRateSupported(int size, int frameRate) {
+        if (size <= 0 || frameRate <= 0) {
+            return false;
+        }
+        MediaCodec codec = null;
+        try {
+            codec = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_VIDEO_AVC);
+            MediaCodecInfo.CodecCapabilities caps = codec.getCodecInfo()
+                    .getCapabilitiesForType(MediaFormat.MIMETYPE_VIDEO_AVC);
+            if (caps == null) {
+                return true;
+            }
+            MediaCodecInfo.VideoCapabilities videoCaps = caps.getVideoCapabilities();
+            if (videoCaps == null) {
+                return true;
+            }
+            return videoCaps.isSizeSupported(size, size)
+                    && videoCaps.areSizeAndRateSupported(size, size, frameRate);
+        } catch (Throwable ignore) {
+            return size <= 480;
+        } finally {
+            releaseCodecQuietly(codec);
+        }
+    }
+
+    /** Formats a single-line post-recording diagnostic summary for {@code FileLog.d}. */
+    @NonNull
+    public static String formatRecordingSummary(
+            @NonNull String path,
+            int cameraApi,
+            @NonNull String inputSize,
+            int outputWidth,
+            int outputHeight,
+            @NonNull String fpsRange,
+            @NonNull String profileLevel,
+            int requestedBitrate,
+            long actualBitrateBps,
+            boolean ispTuningEnabled,
+            boolean ispTuningFallback,
+            int nonMonotonicPts
+    ) {
+        return "RoundVideoSummary: path=" + path
+                + ", camera=" + cameraApi
+                + ", input=" + inputSize
+                + ", output=" + outputWidth + "x" + outputHeight
+                + ", fpsRange=" + fpsRange
+                + ", profile=" + profileLevel
+                + ", requestedBitrate=" + requestedBitrate
+                + ", actualBitrate=" + (actualBitrateBps > 0 ? actualBitrateBps : "n/a")
+                + ", ispTuning=" + ispTuningEnabled
+                + ", ispFallback=" + ispTuningFallback
+                + ", nonMonotonicPts=" + nonMonotonicPts;
     }
 
     /**
@@ -299,14 +484,44 @@ public final class RoundVideoEncoderTuning {
             @Nullable MediaCodecInfo.CodecProfileLevel[] profileLevels,
             int sdkInt
     ) {
+        return buildCandidateAttempts(
+                width,
+                height,
+                bitrate,
+                frameRate,
+                iFrameInterval,
+                qualityEnabled,
+                true,
+                false,
+                false,
+                profileLevels,
+                sdkInt
+        );
+    }
+
+    @NonNull
+    public static List<FormatAttempt> buildCandidateAttempts(
+            int width,
+            int height,
+            int bitrate,
+            int frameRate,
+            int iFrameInterval,
+            boolean qualityEnabled,
+            boolean enforceBitrateFloor,
+            boolean includeBt709ColorMetadata,
+            boolean avoidHighProfilePreQ,
+            @Nullable MediaCodecInfo.CodecProfileLevel[] profileLevels,
+            int sdkInt
+    ) {
         ArrayList<FormatAttempt> attempts = new ArrayList<>(4);
         int outputSize = Math.max(width, height);
         int effectiveBitrate = qualityEnabled
-                ? computeRecommendedBitrate(bitrate, outputSize, frameRate)
-                : bitrate;
+                ? computeEffectiveBitrate(bitrate, outputSize, frameRate, enforceBitrateFloor)
+                : Math.min(bitrate > 0 ? bitrate : computeAutoBitrate(outputSize, frameRate), MAX_BITRATE_BPS);
 
         if (qualityEnabled) {
-            boolean supportsColor = sdkInt >= Build.VERSION_CODES.N;
+            boolean supportsColor = includeBt709ColorMetadata && sdkInt >= Build.VERSION_CODES.N;
+            boolean skipHighProfile = avoidHighProfilePreQ && sdkInt < Build.VERSION_CODES.Q;
             List<ProfileLevelChoice> profiles = selectPreferredProfileLevels(
                     profileLevels,
                     outputSize,
@@ -314,6 +529,10 @@ public final class RoundVideoEncoderTuning {
             );
             for (int i = 0; i < profiles.size(); i++) {
                 ProfileLevelChoice choice = profiles.get(i);
+                boolean isHigh = choice.profile == MediaCodecInfo.CodecProfileLevel.AVCProfileHigh;
+                if (skipHighProfile && isHigh) {
+                    continue;
+                }
                 MediaFormat format = createBaseAvcFormat(
                         width,
                         height,
@@ -325,10 +544,12 @@ public final class RoundVideoEncoderTuning {
                 if (sdkInt >= Build.VERSION_CODES.M) {
                     format.setInteger(MediaFormat.KEY_LEVEL, choice.level);
                 }
+                if (sdkInt >= Build.VERSION_CODES.Q) {
+                    format.setInteger(MediaFormat.KEY_MAX_B_FRAMES, 0);
+                }
                 if (supportsColor) {
                     applyBt709ColorMetadata(format, sdkInt);
                 }
-                boolean isHigh = choice.profile == MediaCodecInfo.CodecProfileLevel.AVCProfileHigh;
                 AppliedTier tier;
                 if (supportsColor) {
                     tier = isHigh ? AppliedTier.HIGH_PROFILE_BT709 : AppliedTier.MAIN_PROFILE_BT709;
@@ -429,6 +650,31 @@ public final class RoundVideoEncoderTuning {
             boolean validateSizeAndRate,
             @Nullable DiagnosticLogger logger
     ) throws IOException {
+        return createAndConfigureAvcEncoder(
+                width,
+                height,
+                bitrate,
+                frameRate,
+                iFrameInterval,
+                qualityEnabled,
+                true,
+                validateSizeAndRate,
+                logger
+        );
+    }
+
+    @NonNull
+    public static ConfiguredCodec<MediaCodec> createAndConfigureAvcEncoder(
+            int width,
+            int height,
+            int bitrate,
+            int frameRate,
+            int iFrameInterval,
+            boolean qualityEnabled,
+            boolean enforceBitrateFloor,
+            boolean validateSizeAndRate,
+            @Nullable DiagnosticLogger logger
+    ) throws IOException {
         MediaCodec initialCodec = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_VIDEO_AVC);
         MediaCodecInfo.CodecProfileLevel[] profileLevels = null;
         try {
@@ -455,16 +701,25 @@ public final class RoundVideoEncoderTuning {
             }
         }
 
-        List<FormatAttempt> attempts = buildCandidateAttempts(
-                width,
-                height,
-                bitrate,
-                frameRate,
-                iFrameInterval,
-                qualityEnabled,
-                profileLevels,
-                Build.VERSION.SDK_INT
-        );
+        List<FormatAttempt> attempts;
+        try {
+            attempts = buildCandidateAttempts(
+                    width,
+                    height,
+                    bitrate,
+                    frameRate,
+                    iFrameInterval,
+                    qualityEnabled,
+                    enforceBitrateFloor,
+                    RoundVideoQualityConfig.isBt709ColorTagsEnabled(),
+                    RoundVideoQualityConfig.isHighProfileAvoidedPreQ(),
+                    profileLevels,
+                    Build.VERSION.SDK_INT
+            );
+        } catch (Throwable e) {
+            releaseCodecQuietly(initialCodec);
+            throw e;
+        }
         return configureWithFallback(
                 initialCodec,
                 attempts,

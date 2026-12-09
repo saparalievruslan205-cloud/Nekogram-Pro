@@ -288,7 +288,7 @@ public class CameraSession {
                     String prevAntibanding = null;
                     String prevWhiteBalance = null;
                     boolean prevVideoStab = false;
-                    if (RoundVideoQualityConfig.isEnabled()) {
+                    if (isRound && RoundVideoQualityConfig.isEnabled()) {
                         try {
                             List<String> supportedAntibanding = params.getSupportedAntibanding();
                             if (supportedAntibanding != null && supportedAntibanding.contains(Camera.Parameters.ANTIBANDING_AUTO)) {
@@ -308,7 +308,7 @@ public class CameraSession {
                         } catch (Throwable ignore) {
                         }
                         try {
-                            if (params.isVideoStabilizationSupported()) {
+                            if (info.facing != Camera.CameraInfo.CAMERA_FACING_FRONT && params.isVideoStabilizationSupported()) {
                                 prevVideoStab = params.getVideoStabilization();
                                 params.setVideoStabilization(true);
                                 changedVideoStab = true;

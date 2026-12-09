@@ -75,6 +75,21 @@ public class RoundVideoCameraTuningTest {
         RoundVideoQualityConfig.setLowLightAdaptiveFpsEnabled(false);
         RoundVideoQualityConfig.resetCacheForTesting();
         assertFalse(RoundVideoQualityConfig.isLowLightAdaptiveFpsEnabled());
+
+        assertFalse(RoundVideoQualityConfig.isBt709ColorTagsEnabled());
+        RoundVideoQualityConfig.setBt709ColorTagsEnabled(true);
+        RoundVideoQualityConfig.resetCacheForTesting();
+        assertTrue(RoundVideoQualityConfig.isBt709ColorTagsEnabled());
+
+        assertEquals(RoundVideoGlShader.DEFAULT_ENHANCE_STRENGTH, RoundVideoQualityConfig.getShaderStrength(), 1e-6f);
+        RoundVideoQualityConfig.setShaderStrength(0.6f);
+        RoundVideoQualityConfig.resetCacheForTesting();
+        assertEquals(0.6f, RoundVideoQualityConfig.getShaderStrength(), 1e-6f);
+
+        assertFalse(RoundVideoQualityConfig.isHighProfileAvoidedPreQ());
+        RoundVideoQualityConfig.markHighProfileNonMonotonicPtsDetected();
+        RoundVideoQualityConfig.resetCacheForTesting();
+        assertTrue(RoundVideoQualityConfig.isHighProfileAvoidedPreQ());
     }
 
     @Test
@@ -233,6 +248,56 @@ public class RoundVideoCameraTuningTest {
     }
 
     @Test
+    public void frontCameraDisablesEisToPreserveFieldOfViewWhileKeepingOis() {
+        int[] oisModes = {
+                CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE_OFF,
+                CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE_ON
+        };
+        int[] eisModes = {
+                CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE_OFF,
+                CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE_ON
+        };
+
+        // Front camera without OIS: EIS must NOT be enabled.
+        RoundVideoCameraTuning.IspConfig frontEisOnly = RoundVideoCameraTuning.resolveIspConfig(
+                CameraCharacteristics.INFO_SUPPORTED_HARDWARE_LEVEL_FULL,
+                30,
+                false,
+                true,
+                null, null, null, null, null,
+                null,
+                eisModes
+        );
+        assertEquals(RoundVideoCameraTuning.MODE_UNSET, frontEisOnly.videoStabilizationMode);
+        assertEquals(RoundVideoCameraTuning.MODE_UNSET, frontEisOnly.opticalStabilizationMode);
+
+        // Rear camera without OIS: EIS stays enabled.
+        RoundVideoCameraTuning.IspConfig rearEisOnly = RoundVideoCameraTuning.resolveIspConfig(
+                CameraCharacteristics.INFO_SUPPORTED_HARDWARE_LEVEL_FULL,
+                30,
+                false,
+                false,
+                null, null, null, null, null,
+                null,
+                eisModes
+        );
+        assertEquals(CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE_ON, rearEisOnly.videoStabilizationMode);
+
+        // Front camera WITH OIS: OIS stays enabled, EIS forced OFF.
+        RoundVideoCameraTuning.IspConfig frontWithOis = RoundVideoCameraTuning.resolveIspConfig(
+                CameraCharacteristics.INFO_SUPPORTED_HARDWARE_LEVEL_FULL,
+                30,
+                false,
+                true,
+                null, null, null, null, null,
+                oisModes,
+                eisModes
+        );
+        assertEquals(CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE_ON, frontWithOis.opticalStabilizationMode);
+        assertEquals(CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE_OFF, frontWithOis.videoStabilizationMode);
+    }
+
+    @Test
     public void nullCharacteristicsProducesEmptyIspConfig() {
         RoundVideoCameraTuning.IspConfig config = RoundVideoCameraTuning.resolveIspConfig(null, 30, false);
         assertFalse(config.hasAnySetting());
@@ -240,7 +305,7 @@ public class RoundVideoCameraTuningTest {
 
     @Test
     @SuppressWarnings("unchecked")
-    public void lowLightFpsAt30PrefersLowestBoundIn15To24Window() {
+    public void lowLightFpsAt30Prefers24Over20Over15() {
         Range<Integer>[] ranges = new Range[]{
                 new Range<>(5, 30),
                 new Range<>(7, 30),
@@ -250,21 +315,22 @@ public class RoundVideoCameraTuningTest {
                 new Range<>(30, 30),
                 new Range<>(30, 60)
         };
-        assertEquals(new Range<>(15, 30), RoundVideoCameraTuning.selectLowLightFriendlyFpsRange(ranges, 30));
+        assertEquals(new Range<>(24, 30), RoundVideoCameraTuning.selectLowLightFriendlyFpsRange(ranges, 30));
 
-        Range<Integer>[] without15 = new Range[]{
+        Range<Integer>[] without24 = new Range[]{
                 new Range<>(7, 30),
+                new Range<>(15, 30),
                 new Range<>(20, 30),
-                new Range<>(24, 30),
                 new Range<>(30, 30)
         };
-        assertEquals(new Range<>(20, 30), RoundVideoCameraTuning.selectLowLightFriendlyFpsRange(without15, 30));
+        assertEquals(new Range<>(20, 30), RoundVideoCameraTuning.selectLowLightFriendlyFpsRange(without24, 30));
 
-        Range<Integer>[] only24 = new Range[]{
-                new Range<>(24, 30),
+        Range<Integer>[] only15 = new Range[]{
+                new Range<>(7, 30),
+                new Range<>(15, 30),
                 new Range<>(30, 30)
         };
-        assertEquals(new Range<>(24, 30), RoundVideoCameraTuning.selectLowLightFriendlyFpsRange(only24, 30));
+        assertEquals(new Range<>(15, 30), RoundVideoCameraTuning.selectLowLightFriendlyFpsRange(only15, 30));
     }
 
     @Test
@@ -277,12 +343,18 @@ public class RoundVideoCameraTuningTest {
         };
         assertEquals(new Range<>(25, 30), RoundVideoCameraTuning.selectLowLightFriendlyFpsRange(tightVsWide, 30));
 
-        Range<Integer>[] weakFrontSensor = new Range[]{
+        Range<Integer>[] weakFrontSensorWithLocked = new Range[]{
                 new Range<>(10, 30),
                 new Range<>(12, 30),
                 new Range<>(30, 30)
         };
-        assertEquals(new Range<>(12, 30), RoundVideoCameraTuning.selectLowLightFriendlyFpsRange(weakFrontSensor, 30));
+        assertEquals(new Range<>(30, 30), RoundVideoCameraTuning.selectLowLightFriendlyFpsRange(weakFrontSensorWithLocked, 30));
+
+        Range<Integer>[] weakFrontSensorOnly = new Range[]{
+                new Range<>(10, 30),
+                new Range<>(12, 30)
+        };
+        assertEquals(new Range<>(12, 30), RoundVideoCameraTuning.selectLowLightFriendlyFpsRange(weakFrontSensorOnly, 30));
 
         Range<Integer>[] tooChoppyVsLocked = new Range[]{
                 new Range<>(5, 30),
@@ -301,12 +373,12 @@ public class RoundVideoCameraTuningTest {
                 new Range<>(15, 24),
                 new Range<>(24, 24)
         };
-        assertEquals(new Range<>(15, 24), RoundVideoCameraTuning.selectLowLightFriendlyFpsRange(below30Only, 30));
+        assertEquals(new Range<>(24, 24), RoundVideoCameraTuning.selectLowLightFriendlyFpsRange(below30Only, 30));
     }
 
     @Test
     @SuppressWarnings("unchecked")
-    public void fpsSelectionAt60Preserves60AndReturnsNullWhenUnsupported() {
+    public void fpsSelectionAt60DisablesLowLightLoweringAndReturnsNullWhenUnsupported() {
         Range<Integer>[] with60 = new Range[]{
                 new Range<>(15, 30),
                 new Range<>(30, 30),
@@ -314,7 +386,7 @@ public class RoundVideoCameraTuningTest {
                 new Range<>(30, 60),
                 new Range<>(60, 60)
         };
-        assertEquals(new Range<>(30, 60), RoundVideoCameraTuning.selectLowLightFriendlyFpsRange(with60, 60));
+        assertEquals(new Range<>(60, 60), RoundVideoCameraTuning.selectLowLightFriendlyFpsRange(with60, 60));
 
         Range<Integer>[] locked60Only = new Range[]{
                 new Range<>(15, 30),

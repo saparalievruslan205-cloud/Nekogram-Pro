@@ -56,6 +56,9 @@ import java.io.File;
 import java.io.FileOutputStream;
 import java.util.ArrayList;
 
+import tw.nekomimi.nekogram.mediaquality.MediaQualityPolicy;
+import tw.nekomimi.nekogram.roundvideo.RoundVideoEncoderTuning;
+
 /** Telegram UI adapter for the standalone Camera2 round-video session. */
 public final class InstantCameraView2 extends InstantCameraViewBase {
 
@@ -395,14 +398,68 @@ public final class InstantCameraView2 extends InstantCameraViewBase {
         progressView.setProgress(0f);
         showInitialPlaceholder();
         upload = new TelegramRoundVideoUpload(currentAccount, secretChat);
-        activeOutputResolution = SharedSettings.roundVideoOutputResolution.get();
+        RoundVideoSession.FrameRate requestedFrameRate = SharedSettings.roundVideoFrameRate.get();
+        RoundVideoSession.OutputResolution configuredResolution = SharedSettings.roundVideoOutputResolution.get();
+        int effectiveSize = configuredResolution.getSize();
+        boolean maxQualitySending = MediaQualityPolicy.isMaxQualitySendingActive();
+        if (maxQualitySending) {
+            boolean supports640 = RoundVideoEncoderTuning.isSquareSizeAndRateSupported(
+                    640,
+                    requestedFrameRate.getValue()
+            );
+            boolean supports512 = !supports640 && RoundVideoEncoderTuning.isSquareSizeAndRateSupported(
+                    512,
+                    requestedFrameRate.getValue()
+            );
+            effectiveSize = MediaQualityPolicy.selectRoundVideoSize(
+                    true,
+                    effectiveSize,
+                    supports640,
+                    supports512
+            );
+            if (effectiveSize == 640) {
+                configuredResolution = RoundVideoSession.OutputResolution.P640;
+            } else if (effectiveSize == 512) {
+                configuredResolution = RoundVideoSession.OutputResolution.P512;
+            } else {
+                configuredResolution = RoundVideoSession.OutputResolution.P480;
+            }
+        } else if (effectiveSize > 480) {
+            boolean supported = RoundVideoEncoderTuning.isSquareSizeAndRateSupported(
+                    effectiveSize,
+                    requestedFrameRate.getValue()
+            );
+            if (RoundVideoEncoderTuning.resolveSupportedSquareSize(effectiveSize, supported) == 480) {
+                configuredResolution = RoundVideoSession.OutputResolution.P480;
+                effectiveSize = configuredResolution.getSize();
+            }
+        }
+        activeOutputResolution = configuredResolution;
+        int effectiveBitrate = RoundVideoEncoderTuning.resolveV2Bitrate(
+                SharedSettings.roundVideoVideoBitrate.get(),
+                effectiveSize,
+                requestedFrameRate.getValue()
+        );
+        effectiveBitrate = MediaQualityPolicy.resolveRoundVideoBitrate(
+                maxQualitySending,
+                effectiveBitrate,
+                requestedFrameRate.getValue()
+        );
+        int effectiveAudioBitrate = MediaQualityPolicy.resolveRoundVideoAudioBitrate(
+                maxQualitySending,
+                64_000
+        );
+        RoundVideoSession.CameraResolution effectiveCameraResolution = maxQualitySending
+                ? RoundVideoSession.CameraResolution.HIGH
+                : SharedSettings.roundVideoCameraResolution.get();
         session = new RoundVideoSession.Builder(getContext(), textureView)
                 .setOutputDirectory(new File(ApplicationLoader.getFilesDirFixed(), "cache"))
                 .setInitialFacing(fromPaused ? SharedSettings.roundVideoLastCamera.get() : initialFacing)
                 .setOutputResolution(activeOutputResolution)
-                .setVideoBitrate(SharedSettings.roundVideoVideoBitrate.get())
-                .setCameraResolution(SharedSettings.roundVideoCameraResolution.get())
-                .setFrameRate(SharedSettings.roundVideoFrameRate.get())
+                .setVideoBitrate(effectiveBitrate)
+                .setAudioBitrate(effectiveAudioBitrate)
+                .setCameraResolution(effectiveCameraResolution)
+                .setFrameRate(requestedFrameRate)
                 .setCompositionEnabled(SharedSettings.roundVideoComposition.get())
                 .setListener(sessionListener)
                 .setOutputListener(upload)

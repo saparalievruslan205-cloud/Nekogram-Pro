@@ -5,6 +5,8 @@ import org.telegram.ui.ActionBar.SimpleActionBarDoneButton;
 import org.telegram.utils.recorder.round.RoundVideoSession;
 import org.telegram.utils.recorder.audio.AudioRecordingSession;
 
+import tw.nekomimi.nekogram.roundvideo.RoundVideoEncoderTuning;
+
 public final class SharedSettings {
 
     public static final BooleanSetting experimentalSettingsAllowed =
@@ -29,7 +31,7 @@ public final class SharedSettings {
         EnumSetting.of("round_video_frame_rate", RoundVideoSession.FrameRate.FPS_30);
 
     public static final IntSetting roundVideoVideoBitrate =
-        IntSetting.of("round_video_video_bitrate", 1_200_000);
+        IntSetting.of("round_video_video_bitrate", RoundVideoEncoderTuning.BITRATE_AUTO);
 
     public static final BooleanSetting roundVideoComposition =
         BooleanSetting.of("round_video_composition", true);

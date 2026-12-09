@@ -65,6 +65,12 @@ public class RoundVideoEncoderTuningTest {
         assertEquals(RoundVideoEncoderTuning.MIN_BITRATE_600_60,
                 RoundVideoEncoderTuning.computeRecommendedBitrate(1_500_000, 640, 60));
 
+        // Legacy server path: lifts low bitrates to floor.
+        assertEquals(RoundVideoEncoderTuning.MIN_BITRATE_512_30,
+                RoundVideoEncoderTuning.computeRecommendedBitrate(1_200_000, 512, 30));
+        assertEquals(RoundVideoEncoderTuning.MIN_BITRATE_512_60,
+                RoundVideoEncoderTuning.computeRecommendedBitrate(1_200_000, 512, 60));
+
         // Requested bitrate already above floor and under ceiling stays intact.
         assertEquals(2_000_000,
                 RoundVideoEncoderTuning.computeRecommendedBitrate(2_000_000, 480, 30));
@@ -80,6 +86,46 @@ public class RoundVideoEncoderTuningTest {
     }
 
     @Test
+    public void v2BitrateRespectsExplicitChoiceMigratesLegacyToAutoAndEnforcesCap() {
+        // Auto (0) and legacy presets (750k / 1M / 1.2M) resolve to the calibrated Auto floor.
+        assertEquals(RoundVideoEncoderTuning.MIN_BITRATE_480_30,
+                RoundVideoEncoderTuning.resolveV2Bitrate(RoundVideoEncoderTuning.BITRATE_AUTO, 480, 30));
+        assertEquals(RoundVideoEncoderTuning.MIN_BITRATE_480_30,
+                RoundVideoEncoderTuning.resolveV2Bitrate(750_000, 480, 30));
+        assertEquals(RoundVideoEncoderTuning.MIN_BITRATE_480_30,
+                RoundVideoEncoderTuning.resolveV2Bitrate(1_000_000, 480, 30));
+        assertEquals(RoundVideoEncoderTuning.MIN_BITRATE_480_30,
+                RoundVideoEncoderTuning.resolveV2Bitrate(1_200_000, 480, 30));
+        assertEquals(RoundVideoEncoderTuning.MIN_BITRATE_600_30,
+                RoundVideoEncoderTuning.resolveV2Bitrate(RoundVideoEncoderTuning.BITRATE_AUTO, 640, 30));
+        assertEquals(RoundVideoEncoderTuning.MIN_BITRATE_600_60,
+                RoundVideoEncoderTuning.resolveV2Bitrate(RoundVideoEncoderTuning.BITRATE_AUTO, 640, 60));
+
+        // Explicit V2 choice is NOT silently raised to the floor.
+        assertEquals(1_500_000,
+                RoundVideoEncoderTuning.resolveV2Bitrate(1_500_000, 480, 30));
+        assertEquals(1_500_000,
+                RoundVideoEncoderTuning.resolveV2Bitrate(1_500_000, 640, 60));
+        assertEquals(2_000_000,
+                RoundVideoEncoderTuning.resolveV2Bitrate(2_000_000, 640, 60));
+        assertEquals(3_000_000,
+                RoundVideoEncoderTuning.resolveV2Bitrate(3_000_000, 512, 30));
+
+        // Hard ceiling is always enforced.
+        assertEquals(RoundVideoEncoderTuning.MAX_BITRATE_BPS,
+                RoundVideoEncoderTuning.resolveV2Bitrate(6_000_000, 640, 60));
+
+        // I-frame interval and 512/640 encoder fallback.
+        assertEquals(2, RoundVideoEncoderTuning.recommendedIFrameIntervalSeconds(30, true));
+        assertEquals(1, RoundVideoEncoderTuning.recommendedIFrameIntervalSeconds(60, true));
+        assertEquals(1, RoundVideoEncoderTuning.recommendedIFrameIntervalSeconds(30, false));
+        assertEquals(480, RoundVideoEncoderTuning.resolveSupportedSquareSize(640, false));
+        assertEquals(640, RoundVideoEncoderTuning.resolveSupportedSquareSize(640, true));
+        assertEquals(480, RoundVideoEncoderTuning.resolveSupportedSquareSize(512, false));
+        assertEquals(360, RoundVideoEncoderTuning.resolveSupportedSquareSize(360, false));
+    }
+
+    @Test
     public void requiredAvcLevelCoversSquareSizesAndFrameRates() {
         assertEquals(MediaCodecInfo.CodecProfileLevel.AVCLevel31,
                 RoundVideoEncoderTuning.requiredAvcLevel(360, 30));
@@ -87,6 +133,10 @@ public class RoundVideoEncoderTuningTest {
                 RoundVideoEncoderTuning.requiredAvcLevel(384, 30));
         assertEquals(MediaCodecInfo.CodecProfileLevel.AVCLevel31,
                 RoundVideoEncoderTuning.requiredAvcLevel(480, 60));
+        assertEquals(MediaCodecInfo.CodecProfileLevel.AVCLevel31,
+                RoundVideoEncoderTuning.requiredAvcLevel(512, 30));
+        assertEquals(MediaCodecInfo.CodecProfileLevel.AVCLevel31,
+                RoundVideoEncoderTuning.requiredAvcLevel(512, 60));
         assertEquals(MediaCodecInfo.CodecProfileLevel.AVCLevel31,
                 RoundVideoEncoderTuning.requiredAvcLevel(640, 30));
         assertEquals(MediaCodecInfo.CodecProfileLevel.AVCLevel32,
@@ -148,15 +198,32 @@ public class RoundVideoEncoderTuningTest {
     }
 
     @Test
-    public void buildCandidateAttemptsRespectsQualityToggleAndApiLevel() {
+    public void buildCandidateAttemptsRespectsQualityToggleApiLevelAndZeroBFrames() {
         MediaCodecInfo.CodecProfileLevel[] both = {
                 pl(MediaCodecInfo.CodecProfileLevel.AVCProfileHigh, MediaCodecInfo.CodecProfileLevel.AVCLevel41),
                 pl(MediaCodecInfo.CodecProfileLevel.AVCProfileMain, MediaCodecInfo.CodecProfileLevel.AVCLevel41)
         };
 
+        // Default chain (BT.709 disabled by default): High -> Main -> Baseline, all High/Main with MAX_B_FRAMES = 0 on API 29+.
+        List<RoundVideoEncoderTuning.FormatAttempt> defaultChain =
+                RoundVideoEncoderTuning.buildCandidateAttempts(
+                        480, 480, 1_200_000, 30, 2, true, both, Build.VERSION_CODES.Q
+                );
+        assertEquals(3, defaultChain.size());
+        assertEquals(RoundVideoEncoderTuning.AppliedTier.HIGH_PROFILE, defaultChain.get(0).tier);
+        assertEquals(RoundVideoEncoderTuning.AppliedTier.MAIN_PROFILE, defaultChain.get(1).tier);
+        assertEquals(RoundVideoEncoderTuning.AppliedTier.BASELINE_FALLBACK, defaultChain.get(2).tier);
+        for (int i = 0; i < 2; i++) {
+            MediaFormat fmt = defaultChain.get(i).format;
+            assertTrue(fmt.containsKey(MediaFormat.KEY_MAX_B_FRAMES));
+            assertEquals(0, fmt.getInteger(MediaFormat.KEY_MAX_B_FRAMES));
+            assertFalse(fmt.containsKey(MediaFormat.KEY_COLOR_STANDARD));
+        }
+
+        // With BT.709 opt-in enabled on API 29+: 4 attempts, High/Main still enforce MAX_B_FRAMES = 0.
         List<RoundVideoEncoderTuning.FormatAttempt> fullChain =
                 RoundVideoEncoderTuning.buildCandidateAttempts(
-                        480, 480, 1_200_000, 30, 1, true, both, Build.VERSION_CODES.Q
+                        480, 480, 1_200_000, 30, 2, true, true, true, false, both, Build.VERSION_CODES.Q
                 );
         assertEquals(4, fullChain.size());
         assertEquals(RoundVideoEncoderTuning.AppliedTier.HIGH_PROFILE_BT709, fullChain.get(0).tier);
@@ -168,7 +235,11 @@ public class RoundVideoEncoderTuningTest {
         assertEquals(RoundVideoEncoderTuning.MIN_BITRATE_480_30, highFmt.getInteger(MediaFormat.KEY_BIT_RATE));
         assertEquals(MediaCodecInfo.CodecProfileLevel.AVCProfileHigh, highFmt.getInteger(MediaFormat.KEY_PROFILE));
         assertEquals(MediaCodecInfo.CodecProfileLevel.AVCLevel31, highFmt.getInteger(MediaFormat.KEY_LEVEL));
+        assertEquals(0, highFmt.getInteger(MediaFormat.KEY_MAX_B_FRAMES));
         assertEquals(MediaFormat.COLOR_STANDARD_BT709, highFmt.getInteger(MediaFormat.KEY_COLOR_STANDARD));
+
+        MediaFormat mainFmt = fullChain.get(1).format;
+        assertEquals(0, mainFmt.getInteger(MediaFormat.KEY_MAX_B_FRAMES));
 
         MediaFormat colorOnlyFmt = fullChain.get(2).format;
         assertFalse(colorOnlyFmt.containsKey(MediaFormat.KEY_PROFILE));
@@ -179,6 +250,17 @@ public class RoundVideoEncoderTuningTest {
         assertFalse(baseFmt.containsKey(MediaFormat.KEY_PROFILE));
         assertFalse(baseFmt.containsKey(MediaFormat.KEY_LEVEL));
         assertFalse(baseFmt.containsKey(MediaFormat.KEY_COLOR_STANDARD));
+
+        // API < 29 with avoidHighProfilePreQ=true skips High profile and falls back to Main -> Baseline.
+        List<RoundVideoEncoderTuning.FormatAttempt> preQAvoidHigh =
+                RoundVideoEncoderTuning.buildCandidateAttempts(
+                        480, 480, 1_500_000, 30, 2, true, false, false, true, both, Build.VERSION_CODES.P
+                );
+        assertEquals(2, preQAvoidHigh.size());
+        assertEquals(RoundVideoEncoderTuning.AppliedTier.MAIN_PROFILE, preQAvoidHigh.get(0).tier);
+        assertEquals(1_500_000, preQAvoidHigh.get(0).format.getInteger(MediaFormat.KEY_BIT_RATE));
+        assertFalse(preQAvoidHigh.get(0).format.containsKey(MediaFormat.KEY_MAX_B_FRAMES));
+        assertEquals(RoundVideoEncoderTuning.AppliedTier.BASELINE_FALLBACK, preQAvoidHigh.get(1).tier);
 
         List<RoundVideoEncoderTuning.FormatAttempt> api23Chain =
                 RoundVideoEncoderTuning.buildCandidateAttempts(
@@ -206,7 +288,7 @@ public class RoundVideoEncoderTuningTest {
         };
         List<RoundVideoEncoderTuning.FormatAttempt> attempts =
                 RoundVideoEncoderTuning.buildCandidateAttempts(
-                        480, 480, 1_200_000, 30, 1, true, both, Build.VERSION_CODES.Q
+                        480, 480, 1_200_000, 30, 1, true, true, true, false, both, Build.VERSION_CODES.Q
                 );
 
         // Fail High and Main -> succeed on BT709_ONLY (attempt index 2).
@@ -259,7 +341,7 @@ public class RoundVideoEncoderTuningTest {
         };
         List<RoundVideoEncoderTuning.FormatAttempt> attempts =
                 RoundVideoEncoderTuning.buildCandidateAttempts(
-                        384, 384, 1_024_000, 30, 1, true, highOnly, Build.VERSION_CODES.Q
+                        384, 384, 1_024_000, 30, 1, true, true, true, false, highOnly, Build.VERSION_CODES.Q
                 );
 
         ArrayList<FakeCodec> created = new ArrayList<>();
@@ -364,5 +446,14 @@ public class RoundVideoEncoderTuningTest {
         assertEquals(0.0f, RoundVideoGlShader.safeTexelStep(0), 0.0f);
         assertEquals(0.0f, RoundVideoGlShader.safeTexelStep(-720), 0.0f);
         assertEquals(1.0f / 1080.0f, RoundVideoGlShader.safeTexelStep(1080), 1e-7f);
+
+        // Scaled texel step is proportional to input/output clamped to [1.0, 2.5].
+        assertEquals(1.0f / 480.0f, RoundVideoGlShader.scaledTexelStep(480, 480), 1e-7f);
+        assertEquals(1.5f / 720.0f, RoundVideoGlShader.scaledTexelStep(720, 480), 1e-7f);
+        assertEquals(2.25f / 1080.0f, RoundVideoGlShader.scaledTexelStep(1080, 480), 1e-7f);
+        assertEquals(2.5f / 1920.0f, RoundVideoGlShader.scaledTexelStep(1920, 480), 1e-7f);
+        assertEquals(0.0f, RoundVideoGlShader.clampStrength(-0.5f), 0.0f);
+        assertEquals(0.5f, RoundVideoGlShader.clampStrength(0.5f), 1e-7f);
+        assertEquals(1.0f, RoundVideoGlShader.clampStrength(2.0f), 0.0f);
     }
 }

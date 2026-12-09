@@ -846,12 +846,15 @@ final class RoundVideoOverlayRenderer {
         if (program.texelSizeHandle >= 0) {
             GLES20.glUniform2f(
                     program.texelSizeHandle,
-                    RoundVideoGlShader.safeTexelStep(inputSize.getWidth()),
-                    RoundVideoGlShader.safeTexelStep(inputSize.getHeight())
+                    RoundVideoGlShader.scaledTexelStep(inputSize.getWidth(), outputSize),
+                    RoundVideoGlShader.scaledTexelStep(inputSize.getHeight(), outputSize)
             );
         }
         if (program.enhanceStrengthHandle >= 0) {
-            GLES20.glUniform1f(program.enhanceStrengthHandle, 1.0f);
+            GLES20.glUniform1f(
+                    program.enhanceStrengthHandle,
+                    RoundVideoQualityConfig.getShaderStrength()
+            );
         }
     }
 

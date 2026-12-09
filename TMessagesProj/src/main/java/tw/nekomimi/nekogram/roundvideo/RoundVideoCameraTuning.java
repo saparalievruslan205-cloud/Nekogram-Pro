@@ -24,9 +24,12 @@ public final class RoundVideoCameraTuning {
     /** Sentinel indicating a {@link CaptureRequest} key should be left at the template default. */
     public static final int MODE_UNSET = -1;
 
-    /** Preferred lower FPS bound window for 30 fps low-light exposure headroom. */
-    public static final int MIN_PREFERRED_ADAPTIVE_FPS = 15;
+    /** Preferred smooth lower FPS bound window for 30 fps low-light exposure headroom. */
+    public static final int MIN_PREFERRED_ADAPTIVE_FPS = 20;
     public static final int MAX_PREFERRED_ADAPTIVE_FPS = 24;
+
+    /** Secondary adaptive lower bound when sensors only offer [15..19, 30]. */
+    public static final int MIN_SECONDARY_ADAPTIVE_FPS = 15;
 
     /** Minimum acceptable adaptive lower bound for weak front sensors lacking [15..24, 30]. */
     public static final int MIN_FALLBACK_ADAPTIVE_FPS = 10;
@@ -130,13 +133,43 @@ public final class RoundVideoCameraTuning {
      * <p>High-quality noise reduction and chromatic-aberration correction are restricted to
      * {@code targetFps <= 30} on {@code FULL}/{@code LEVEL_3} non-low-end devices to avoid frame
      * drops on weaker ISPs or 60 fps streams. Edge enhancement prefers {@code FAST} to avoid
-     * sharpening sensor grain. OIS and EIS are kept mutually exclusive.</p>
+     * sharpening sensor grain. OIS and EIS are kept mutually exclusive; EIS is disabled on front
+     * cameras so selfie field-of-view is not cropped by 10-20%, while OIS stays enabled.</p>
      */
     @NonNull
     public static IspConfig resolveIspConfig(
             int hardwareLevel,
             int targetFps,
             boolean lowEndDevice,
+            @Nullable int[] availableNoiseReductionModes,
+            @Nullable int[] availableEdgeModes,
+            @Nullable int[] availableAwbModes,
+            @Nullable int[] availableAntibandingModes,
+            @Nullable int[] availableAberrationModes,
+            @Nullable int[] availableOpticalStabilizationModes,
+            @Nullable int[] availableVideoStabilizationModes
+    ) {
+        return resolveIspConfig(
+                hardwareLevel,
+                targetFps,
+                lowEndDevice,
+                false,
+                availableNoiseReductionModes,
+                availableEdgeModes,
+                availableAwbModes,
+                availableAntibandingModes,
+                availableAberrationModes,
+                availableOpticalStabilizationModes,
+                availableVideoStabilizationModes
+        );
+    }
+
+    @NonNull
+    public static IspConfig resolveIspConfig(
+            int hardwareLevel,
+            int targetFps,
+            boolean lowEndDevice,
+            boolean isFrontCamera,
             @Nullable int[] availableNoiseReductionModes,
             @Nullable int[] availableEdgeModes,
             @Nullable int[] availableAwbModes,
@@ -202,7 +235,7 @@ public final class RoundVideoCameraTuning {
             )) {
                 eis = CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE_OFF;
             }
-        } else if (contains(
+        } else if (!isFrontCamera && contains(
                 availableVideoStabilizationModes,
                 CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE_ON
         )) {
@@ -239,6 +272,24 @@ public final class RoundVideoCameraTuning {
                     MODE_UNSET, MODE_UNSET, MODE_UNSET
             );
         }
+        Integer facing = getSafe(characteristics, CameraCharacteristics.LENS_FACING);
+        boolean isFrontCamera = facing != null && facing == CameraCharacteristics.LENS_FACING_FRONT;
+        return resolveIspConfig(characteristics, targetFps, lowEndDevice, isFrontCamera);
+    }
+
+    @NonNull
+    public static IspConfig resolveIspConfig(
+            @Nullable CameraCharacteristics characteristics,
+            int targetFps,
+            boolean lowEndDevice,
+            boolean isFrontCamera
+    ) {
+        if (characteristics == null) {
+            return new IspConfig(
+                    MODE_UNSET, MODE_UNSET, MODE_UNSET, MODE_UNSET,
+                    MODE_UNSET, MODE_UNSET, MODE_UNSET
+            );
+        }
         Integer level = getSafe(characteristics, CameraCharacteristics.INFO_SUPPORTED_HARDWARE_LEVEL);
         int hardwareLevel = level != null
                 ? level
@@ -247,6 +298,7 @@ public final class RoundVideoCameraTuning {
                 hardwareLevel,
                 targetFps,
                 lowEndDevice,
+                isFrontCamera,
                 getSafe(characteristics, CameraCharacteristics.NOISE_REDUCTION_AVAILABLE_NOISE_REDUCTION_MODES),
                 getSafe(characteristics, CameraCharacteristics.EDGE_AVAILABLE_EDGE_MODES),
                 getSafe(characteristics, CameraCharacteristics.CONTROL_AWB_AVAILABLE_MODES),
@@ -300,22 +352,38 @@ public final class RoundVideoCameraTuning {
         return applyIspConfig(builder, config) ? config : null;
     }
 
+    @Nullable
+    public static IspConfig applyVideoIspTuning(
+            @NonNull CaptureRequest.Builder builder,
+            @Nullable CameraCharacteristics characteristics,
+            int targetFps,
+            boolean lowEndDevice,
+            boolean isFrontCamera
+    ) {
+        if (characteristics == null) {
+            return null;
+        }
+        IspConfig config = resolveIspConfig(characteristics, targetFps, lowEndDevice, isFrontCamera);
+        if (!config.hasAnySetting()) {
+            return null;
+        }
+        return applyIspConfig(builder, config) ? config : null;
+    }
+
     /**
      * Picks a low-light-friendly AE target FPS range from the camera's advertised list.
      *
      * <ul>
-     *   <li>For {@code targetFps <= 30} (typically 30): prefers an adaptive range ending at
-     *       {@code targetFps} with {@code lower} in {@code [15..24]} (picking the lowest bound
-     *       in that window, e.g. {@code [15, 30]} over {@code [20, 30]} over {@code [24, 30]}),
-     *       so exposure time can lengthen in dim lighting instead of boosting ISO and grain
-     *       without dropping into choppy slideshow frame rates. Falls back to tight adaptive
-     *       {@code [25..targetFps-1, targetFps]}, weak-sensor adaptive {@code [10..14, targetFps]},
-     *       locked {@code [targetFps, targetFps]}, narrowest containing {@code targetFps}, and
-     *       finally the range whose upper bound is closest to {@code targetFps}.</li>
-     *   <li>For {@code targetFps > 30} (e.g. 60): preserves 60 fps behavior by accepting only
-     *       ranges containing {@code targetFps} (preferring {@code [30, 60]} over {@code [60, 60]}
-     *       with {@code lower >= targetFps / 2}). Returns {@code null} when {@code targetFps} is
-     *       not advertised so callers can cleanly fall back to 30 fps.</li>
+     *   <li>For {@code targetFps <= 30} (typically 30): prefers smooth adaptive ranges ending at
+     *       {@code targetFps} with {@code lower} in {@code [20..24]} (picking the highest lower
+     *       bound, e.g. {@code [24, 30]} over {@code [20, 30]}), then tight adaptive
+     *       {@code [25..targetFps-1, targetFps]}, then secondary adaptive {@code [15..19, targetFps]}
+     *       (preferring highest lower bound, e.g. {@code [15, 30]}), then locked
+     *       {@code [targetFps, targetFps]}, then weak-sensor adaptive {@code [10..14, targetFps]},
+     *       narrowest containing {@code targetFps}, and finally the range whose upper bound is
+     *       closest to {@code targetFps}.</li>
+     *   <li>For {@code targetFps > 30} (e.g. 60): low-light adaptive lowering is NOT applied;
+     *       delegates to {@link #selectStandardFpsRange(Range[], int)} so 60 fps stays smooth.</li>
      * </ul>
      */
     @Nullable
@@ -328,32 +396,15 @@ public final class RoundVideoCameraTuning {
         }
 
         if (targetFps > 30) {
-            int minimumFps = targetFps / 2;
-            Range<Integer> variable = null;
-            Range<Integer> narrowest = null;
-            for (Range<Integer> range : available) {
-                if (!isValidRange(range) || !containsFps(range, targetFps)) {
-                    continue;
-                }
-                int lower = range.getLower();
-                int upper = range.getUpper();
-                if (upper == targetFps
-                        && lower >= minimumFps
-                        && (variable == null || lower < variable.getLower())) {
-                    variable = range;
-                }
-                if (isNarrowerContaining(range, narrowest)) {
-                    narrowest = range;
-                }
-            }
-            return variable != null ? variable : narrowest;
+            return selectStandardFpsRange(available, targetFps);
         }
 
         int preferredMaxLower = Math.min(MAX_PREFERRED_ADAPTIVE_FPS, targetFps - 1);
         Range<Integer> preferredAdaptive = null;
         Range<Integer> tightAdaptive = null;
-        Range<Integer> wideAdaptive = null;
+        Range<Integer> secondaryAdaptive = null;
         Range<Integer> lockedTarget = null;
+        Range<Integer> wideAdaptive = null;
         Range<Integer> narrowestContaining = null;
         Range<Integer> closestUpper = null;
 
@@ -368,14 +419,18 @@ public final class RoundVideoCameraTuning {
                 if (lower == targetFps) {
                     lockedTarget = range;
                 } else if (lower >= MIN_PREFERRED_ADAPTIVE_FPS && lower <= preferredMaxLower) {
-                    if (preferredAdaptive == null || lower < preferredAdaptive.getLower()) {
+                    if (preferredAdaptive == null || lower > preferredAdaptive.getLower()) {
                         preferredAdaptive = range;
                     }
                 } else if (lower > preferredMaxLower && lower < targetFps) {
                     if (tightAdaptive == null || lower < tightAdaptive.getLower()) {
                         tightAdaptive = range;
                     }
-                } else if (lower >= MIN_FALLBACK_ADAPTIVE_FPS && lower < MIN_PREFERRED_ADAPTIVE_FPS) {
+                } else if (lower >= MIN_SECONDARY_ADAPTIVE_FPS && lower < MIN_PREFERRED_ADAPTIVE_FPS) {
+                    if (secondaryAdaptive == null || lower > secondaryAdaptive.getLower()) {
+                        secondaryAdaptive = range;
+                    }
+                } else if (lower >= MIN_FALLBACK_ADAPTIVE_FPS && lower < MIN_SECONDARY_ADAPTIVE_FPS) {
                     if (wideAdaptive == null || lower > wideAdaptive.getLower()) {
                         wideAdaptive = range;
                     }
@@ -393,8 +448,9 @@ public final class RoundVideoCameraTuning {
 
         if (preferredAdaptive != null) return preferredAdaptive;
         if (tightAdaptive != null) return tightAdaptive;
-        if (wideAdaptive != null) return wideAdaptive;
+        if (secondaryAdaptive != null) return secondaryAdaptive;
         if (lockedTarget != null) return lockedTarget;
+        if (wideAdaptive != null) return wideAdaptive;
         if (narrowestContaining != null) return narrowestContaining;
         return closestUpper;
     }

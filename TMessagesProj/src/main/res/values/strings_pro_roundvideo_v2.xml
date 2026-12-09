@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="ProRoundVideoBitrateAuto">Auto (recommended)</string>
+    <string name="ProRoundVideoQualityHeader">Quality enhancements</string>
+    <string name="ProRoundVideoShaderEnhancement">Image enhancement (shader)</string>
+    <string name="ProRoundVideoLowLightAdaptiveFps">Adaptive low-light FPS</string>
+    <string name="ProRoundVideoEffectiveInfo">Effective: %1$d×%1$d, %2$d fps, %3$s, %4$s</string>
+    <string name="ProRoundVideoMbpsFormat">%1$s Mbps</string>
+</resources>

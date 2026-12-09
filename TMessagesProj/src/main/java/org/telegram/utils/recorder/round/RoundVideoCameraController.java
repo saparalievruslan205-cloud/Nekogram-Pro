@@ -12,6 +12,7 @@ import android.hardware.camera2.CameraCaptureSession;
 import android.hardware.camera2.CameraCharacteristics;
 import android.hardware.camera2.CameraDevice;
 import android.hardware.camera2.CameraManager;
+import android.hardware.camera2.CaptureFailure;
 import android.hardware.camera2.CaptureRequest;
 import android.hardware.camera2.CaptureResult;
 import android.hardware.camera2.TotalCaptureResult;
@@ -151,6 +152,7 @@ final class RoundVideoCameraController {
     private final RoundVideoSession.OutputResolution outputResolution;
     private final int outputSize;
     private final int videoBitrate;
+    private final int audioBitrate;
     private final RoundVideoSession.CameraResolution requestedCameraResolution;
     private final RoundVideoSession.FrameRate requestedFrameRate;
     private final boolean compositionEnabled;
@@ -203,8 +205,14 @@ final class RoundVideoCameraController {
     private boolean frameRateFallbackAttempted;
     private boolean frameRatePolicyResolved;
     private boolean force30Fps;
-    private boolean ispTuningDisabledForSession;
-    private boolean lastRepeatingUsedIspTuning;
+    private static final int ISP_FAILURE_THRESHOLD = 3;
+    private static final long ISP_FAILURE_WINDOW_MS = 2000L;
+    private volatile boolean ispTuningDisabledForSession;
+    private volatile boolean lastRepeatingUsedIspTuning;
+    private long ispTuningStartedAtMs;
+    private int ispCaptureFailureCount;
+    private volatile String lastAppliedProfileLevel = "Baseline";
+    private volatile int totalNonMonotonicVideoPts;
     private int encoderFrameRate;
     private CameraSelection frontSelection;
     private CameraSelection backSelection;
@@ -295,6 +303,7 @@ final class RoundVideoCameraController {
             @NonNull TextureView previewView,
             @NonNull RoundVideoSession.OutputResolution outputResolution,
             int videoBitrate,
+            int audioBitrate,
             @NonNull RoundVideoSession.CameraResolution cameraResolution,
             @NonNull RoundVideoSession.FrameRate frameRate,
             boolean compositionEnabled,
@@ -307,6 +316,7 @@ final class RoundVideoCameraController {
         this.outputResolution = outputResolution;
         this.outputSize = outputResolution.getSize();
         this.videoBitrate = videoBitrate;
+        this.audioBitrate = audioBitrate > 0 ? audioBitrate : RoundVideoCodecRecorder.AUDIO_BIT_RATE;
         this.requestedCameraResolution = cameraResolution;
         this.requestedFrameRate = frameRate;
         this.compositionEnabled = compositionEnabled;
@@ -395,6 +405,7 @@ final class RoundVideoCameraController {
             closeCameraAndSurfaces();
             if (recorder != null) {
                 recorder.stop();
+                recordStoppedRecorderStats(recorder);
                 recorder = null;
             }
             stopping = false;
@@ -424,6 +435,7 @@ final class RoundVideoCameraController {
             closeCameraAndSurfaces();
             if (recorder != null) {
                 recorder.stop();
+                recordStoppedRecorderStats(recorder);
                 recorder = null;
             }
             if (unsettledOpenRequests > 0) {
@@ -732,6 +744,7 @@ final class RoundVideoCameraController {
                 timelineOffsetUs,
                 outputSize,
                 videoBitrate,
+                audioBitrate,
                 encoderFrameRate > 0 ? encoderFrameRate : activeFrameRate.getValue(),
                 diagnostics,
                 callback::onError,
@@ -792,6 +805,7 @@ final class RoundVideoCameraController {
             }
             if (recorder != null) {
                 recorder.stop();
+                recordStoppedRecorderStats(recorder);
                 recorder = null;
             }
             recordingSurface = null;
@@ -870,12 +884,10 @@ final class RoundVideoCameraController {
                     true,
                     false
             );
-            captureSession.setRepeatingRequest(
-                    repeatingBuilder.build(),
-                    captureCallback,
-                    cameraHandler
-            );
+            submitRepeatingRequest();
             if (warmCameraSelection != null) {
+                boolean warmIspRequested = !ispTuningDisabledForSession
+                        && RoundVideoQualityConfig.isEnabled();
                 warmRepeatingBuilder = createRepeatingRequestBuilder(
                         warmCameraDevice,
                         secondaryRecordingSurface,
@@ -883,11 +895,31 @@ final class RoundVideoCameraController {
                         false,
                         false
                 );
-                warmCaptureSession.setRepeatingRequest(
-                        warmRepeatingBuilder.build(),
-                        captureCallback,
-                        cameraHandler
-                );
+                try {
+                    warmCaptureSession.setRepeatingRequest(
+                            warmRepeatingBuilder.build(),
+                            captureCallback,
+                            cameraHandler
+                    );
+                } catch (IllegalArgumentException warmError) {
+                    if (!warmIspRequested || ispTuningDisabledForSession) {
+                        throw warmError;
+                    }
+                    ispTuningDisabledForSession = true;
+                    diagnostics.log("warm switch ISP tuning rejected by HAL; retrying default request: " + warmError);
+                    warmRepeatingBuilder = createRepeatingRequestBuilder(
+                            warmCameraDevice,
+                            secondaryRecordingSurface,
+                            warmCameraSelection,
+                            false,
+                            false
+                    );
+                    warmCaptureSession.setRepeatingRequest(
+                            warmRepeatingBuilder.build(),
+                            captureCallback,
+                            cameraHandler
+                    );
+                }
             }
         } catch (CameraAccessException | IllegalArgumentException | IllegalStateException e) {
             fallbackFromDualMode("role switch request failed", e, false);
@@ -1714,12 +1746,48 @@ final class RoundVideoCameraController {
         return builder;
     }
 
+    boolean isIspTuningDisabledForSession() {
+        return ispTuningDisabledForSession;
+    }
+
+    boolean wasIspTuningApplied() {
+        return lastRepeatingUsedIspTuning;
+    }
+
+    @Nullable
+    Range<Integer> getActiveFpsRange() {
+        return activeFpsRange;
+    }
+
+    @Nullable
+    Size getRecordingSize() {
+        return recordingSize;
+    }
+
+    @NonNull
+    String getLastAppliedProfileLevel() {
+        return lastAppliedProfileLevel;
+    }
+
+    int getTotalNonMonotonicVideoPts() {
+        return totalNonMonotonicVideoPts;
+    }
+
+    private void recordStoppedRecorderStats(@NonNull RoundVideoCodecRecorder stopped) {
+        lastAppliedProfileLevel = stopped.getAppliedProfileLevel();
+        totalNonMonotonicVideoPts += stopped.getNonMonotonicVideoPts();
+    }
+
     private void submitRepeatingRequest() throws CameraAccessException {
         CameraCaptureSession session = captureSession;
         CaptureRequest.Builder builder = repeatingBuilder;
         if (session == null || builder == null) return;
         CaptureRequest request = builder.build();
         try {
+            if (lastRepeatingUsedIspTuning) {
+                ispTuningStartedAtMs = SystemClock.elapsedRealtime();
+                ispCaptureFailureCount = 0;
+            }
             session.setRepeatingRequest(request, captureCallback, cameraHandler);
         } catch (IllegalArgumentException e) {
             if (!lastRepeatingUsedIspTuning || ispTuningDisabledForSession) {
@@ -1735,6 +1803,33 @@ final class RoundVideoCameraController {
 
     private final CameraCaptureSession.CaptureCallback captureCallback =
             new CameraCaptureSession.CaptureCallback() {
+                @Override
+                public void onCaptureFailed(
+                        @NonNull CameraCaptureSession session,
+                        @NonNull CaptureRequest request,
+                        @NonNull CaptureFailure failure
+                ) {
+                    if (session != captureSession) return;
+                    if (!lastRepeatingUsedIspTuning || ispTuningDisabledForSession) return;
+                    long nowMs = SystemClock.elapsedRealtime();
+                    if (ispTuningStartedAtMs > 0L && nowMs - ispTuningStartedAtMs <= ISP_FAILURE_WINDOW_MS) {
+                        ispCaptureFailureCount++;
+                        if (ispCaptureFailureCount >= ISP_FAILURE_THRESHOLD) {
+                            ispTuningDisabledForSession = true;
+                            lastRepeatingUsedIspTuning = false;
+                            diagnostics.log("capture ISP tuning disabled after " + ispCaptureFailureCount
+                                    + " capture failures in " + (nowMs - ispTuningStartedAtMs)
+                                    + "ms (reason=" + failure.getReason() + "); resubmitting default request");
+                            try {
+                                repeatingBuilder = createRepeatingRequestBuilder(false);
+                                submitRepeatingRequest();
+                            } catch (CameraAccessException | IllegalArgumentException | IllegalStateException e) {
+                                diagnostics.log("capture ISP fallback resubmit failed: " + e);
+                            }
+                        }
+                    }
+                }
+
                 @Override
                 public void onCaptureCompleted(
                         @NonNull CameraCaptureSession session,
@@ -2433,6 +2528,7 @@ final class RoundVideoCameraController {
         }
         if (recorder != null) {
             recorder.stop();
+            recordStoppedRecorderStats(recorder);
             recorder = null;
         }
         recordingSurface = null;
@@ -2852,13 +2948,14 @@ final class RoundVideoCameraController {
             @NonNull RoundVideoSession.OutputResolution outputResolution,
             @NonNull RoundVideoSession.CameraResolution cameraResolution
     ) {
+        int outSize = outputResolution.getSize();
         if (cameraResolution == RoundVideoSession.CameraResolution.LOW) {
-            return outputResolution.getSize();
+            return outSize;
         }
-        if (outputResolution == RoundVideoSession.OutputResolution.P480) {
-            return cameraResolution == RoundVideoSession.CameraResolution.HIGH ? 960 : 720;
+        if (cameraResolution == RoundVideoSession.CameraResolution.HIGH) {
+            return Math.min(MAXIMUM_SOURCE_SHORT_SIDE, outSize * 2);
         }
-        return cameraResolution == RoundVideoSession.CameraResolution.HIGH ? 720 : 540;
+        return Math.min(MAXIMUM_SOURCE_SHORT_SIDE, (outSize * 3) / 2);
     }
 
     private static boolean isValidTierSize(@NonNull Size size, int cropSize) {

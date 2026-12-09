@@ -24,6 +24,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 
 import tw.nekomimi.nekogram.NekoConfig;
 import tw.nekomimi.nekogram.helpers.VoiceEnhancementsHelper;
+import tw.nekomimi.nekogram.mediaquality.MediaQualityPolicy;
 import tw.nekomimi.nekogram.roundvideo.RoundVideoEncoderTuning;
 import tw.nekomimi.nekogram.roundvideo.RoundVideoQualityConfig;
 
@@ -33,7 +34,7 @@ final class RoundVideoCodecRecorder implements RoundVideoGlProcessor.FrameTiming
     }
 
     private static final int AUDIO_SAMPLE_RATE = 48_000;
-    private static final int AUDIO_BIT_RATE = 64_000;
+    static final int AUDIO_BIT_RATE = 64_000;
     private static final int AUDIO_BYTES_PER_FRAME = 2;
     private static final int AUDIO_FRAMES_PER_INPUT = 1024;
     private static final int AUDIO_BYTES_PER_INPUT =
@@ -48,6 +49,7 @@ final class RoundVideoCodecRecorder implements RoundVideoGlProcessor.FrameTiming
     private final long timelineOffsetUs;
     private final int outputSize;
     private final int videoBitrate;
+    private final int audioBitrate;
     private final int videoFrameRate;
     private final RoundVideoDiagnostics diagnostics;
     private final ErrorListener errorListener;
@@ -93,6 +95,7 @@ final class RoundVideoCodecRecorder implements RoundVideoGlProcessor.FrameTiming
     private int videoKeyframes;
     private int nonMonotonicVideoPts;
     private int nonMonotonicAudioPts;
+    private volatile String appliedProfileLevel = "Baseline";
     private int audioReadErrors;
     private int emptyAudioReads;
     private int droppedAudioBuffers;
@@ -106,6 +109,7 @@ final class RoundVideoCodecRecorder implements RoundVideoGlProcessor.FrameTiming
             long timelineOffsetUs,
             int outputSize,
             int videoBitrate,
+            int audioBitrate,
             int videoFrameRate,
             @NonNull RoundVideoDiagnostics diagnostics,
             @NonNull ErrorListener errorListener,
@@ -115,6 +119,7 @@ final class RoundVideoCodecRecorder implements RoundVideoGlProcessor.FrameTiming
         this.timelineOffsetUs = timelineOffsetUs;
         this.outputSize = outputSize;
         this.videoBitrate = videoBitrate;
+        this.audioBitrate = audioBitrate > 0 ? audioBitrate : AUDIO_BIT_RATE;
         this.videoFrameRate = videoFrameRate;
         this.diagnostics = diagnostics;
         this.errorListener = errorListener;
@@ -177,6 +182,20 @@ final class RoundVideoCodecRecorder implements RoundVideoGlProcessor.FrameTiming
     synchronized boolean isStarted() { return started; }
 
     int getVideoFrameRate() { return videoFrameRate; }
+
+    int getOutputSize() { return outputSize; }
+
+    int getVideoBitrate() { return videoBitrate; }
+
+    int getNonMonotonicVideoPts() { return nonMonotonicVideoPts; }
+
+    @NonNull
+    String getAppliedProfileLevel() { return appliedProfileLevel; }
+
+    long getActualVideoBitrateBps() {
+        long durationUs = durationUs(firstVideoPtsUs, lastVideoPtsUs);
+        return durationUs > 0 ? (videoBytes * 8_000_000L / durationUs) : 0L;
+    }
 
     long getTimeOriginNs() { return timeOriginNs; }
 
@@ -290,26 +309,33 @@ final class RoundVideoCodecRecorder implements RoundVideoGlProcessor.FrameTiming
      */
     @NonNull
     static MediaFormat createVideoEncoderFormat(int outputSize, int videoBitrate, int videoFrameRate) {
-        int effectiveBitrate = RoundVideoQualityConfig.isEnabled()
-                ? RoundVideoEncoderTuning.computeRecommendedBitrate(
+        boolean qualityEnabled = RoundVideoQualityConfig.isEnabled()
+                || MediaQualityPolicy.isMaxQualitySendingActive();
+        int effectiveBitrate = qualityEnabled
+                ? RoundVideoEncoderTuning.computeEffectiveBitrate(
                         videoBitrate,
                         outputSize,
-                        videoFrameRate
+                        videoFrameRate,
+                        false
                 )
                 : videoBitrate;
+        int iFrameInterval = RoundVideoEncoderTuning.recommendedIFrameIntervalSeconds(
+                videoFrameRate,
+                qualityEnabled
+        );
         return RoundVideoEncoderTuning.createBaseAvcFormat(
                 outputSize,
                 outputSize,
                 effectiveBitrate,
                 videoFrameRate,
-                1
+                iFrameInterval
         );
     }
 
     /**
-     * Creates and configures the AVC encoder with H.264 High/Main profile + Rec.709 color metadata
-     * and tiered fallback down to the stock baseline format. Shared by {@link RoundVideoTranscoder}
-     * so trimmed segments preserve matching SPS/PPS.
+     * Creates and configures the AVC encoder with H.264 High/Main profile + optional Rec.709 color
+     * metadata and tiered fallback down to the stock baseline format. Shared by
+     * {@link RoundVideoTranscoder} so trimmed segments preserve matching SPS/PPS.
      */
     @NonNull
     static RoundVideoEncoderTuning.ConfiguredCodec<MediaCodec> createAndConfigureVideoEncoder(
@@ -322,20 +348,28 @@ final class RoundVideoCodecRecorder implements RoundVideoGlProcessor.FrameTiming
         RoundVideoEncoderTuning.DiagnosticLogger logger = diagnostics != null
                 ? diagnostics::log
                 : FileLog::d;
+        boolean qualityEnabled = RoundVideoQualityConfig.isEnabled()
+                || MediaQualityPolicy.isMaxQualitySendingActive();
+        int iFrameInterval = RoundVideoEncoderTuning.recommendedIFrameIntervalSeconds(
+                videoFrameRate,
+                qualityEnabled
+        );
         RoundVideoEncoderTuning.ConfiguredCodec<MediaCodec> configured =
                 RoundVideoEncoderTuning.createAndConfigureAvcEncoder(
                         outputSize,
                         outputSize,
                         videoBitrate,
                         videoFrameRate,
-                        1,
-                        RoundVideoQualityConfig.isEnabled(),
+                        iFrameInterval,
+                        qualityEnabled,
+                        false,
                         validateSizeAndRate,
                         logger
                 );
         logger.log("video encoder configured: codec=" + configured.codec.getName()
                 + ", tier=" + configured.attempt.tier
                 + ", requestedBitrate=" + videoBitrate
+                + ", iFrameInterval=" + iFrameInterval
                 + ", format=" + configured.attempt.format);
         return configured;
     }
@@ -361,6 +395,10 @@ final class RoundVideoCodecRecorder implements RoundVideoGlProcessor.FrameTiming
                         diagnostics
                 );
         videoCodec = configured.codec;
+        appliedProfileLevel = RoundVideoEncoderTuning.formatProfileLevel(
+                configured.attempt.profile,
+                configured.attempt.level
+        );
         videoInputSurface = videoCodec.createInputSurface();
     }
 
@@ -370,7 +408,7 @@ final class RoundVideoCodecRecorder implements RoundVideoGlProcessor.FrameTiming
         int audioBufferSize = Math.max(minBufferSize * 4, 16_384);
         MediaFormat format = MediaFormat.createAudioFormat(MediaFormat.MIMETYPE_AUDIO_AAC, AUDIO_SAMPLE_RATE, 1);
         format.setInteger(MediaFormat.KEY_AAC_PROFILE, MediaCodecInfo.CodecProfileLevel.AACObjectLC);
-        format.setInteger(MediaFormat.KEY_BIT_RATE, AUDIO_BIT_RATE);
+        format.setInteger(MediaFormat.KEY_BIT_RATE, audioBitrate);
         format.setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, audioBufferSize);
         audioCodec = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_AUDIO_AAC);
         diagnostics.log("audio encoder configure: codec=" + audioCodec.getName()
@@ -645,6 +683,13 @@ final class RoundVideoCodecRecorder implements RoundVideoGlProcessor.FrameTiming
             if (video) {
                 prependHeaderSize = getPrependedHeaderSize(format);
                 writer.setEncoderFrameRate(videoFrameRate);
+                if (format.containsKey(MediaFormat.KEY_PROFILE)) {
+                    int outProfile = format.getInteger(MediaFormat.KEY_PROFILE);
+                    int outLevel = format.containsKey(MediaFormat.KEY_LEVEL)
+                            ? format.getInteger(MediaFormat.KEY_LEVEL)
+                            : 0;
+                    appliedProfileLevel = RoundVideoEncoderTuning.formatProfileLevel(outProfile, outLevel);
+                }
             }
             diagnostics.log((video ? "video" : "audio") + " output format: " + format);
             writer.setTrackFormat(video, format);
@@ -712,6 +757,12 @@ final class RoundVideoCodecRecorder implements RoundVideoGlProcessor.FrameTiming
             if (firstVideoPtsUs == Long.MIN_VALUE) firstVideoPtsUs = ptsUs;
             if (lastVideoPtsUs != Long.MIN_VALUE && ptsUs < lastVideoPtsUs) {
                 nonMonotonicVideoPts++;
+                if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q && nonMonotonicVideoPts == 1) {
+                    RoundVideoQualityConfig.markHighProfileNonMonotonicPtsDetected();
+                    diagnostics.log("non-monotonic video PTS detected on API " + Build.VERSION.SDK_INT
+                            + " (ptsUs=" + ptsUs + " < lastVideoPtsUs=" + lastVideoPtsUs
+                            + "); future recordings will avoid High profile");
+                }
             }
             lastVideoPtsUs = Math.max(lastVideoPtsUs, ptsUs);
             if ((info.flags & MediaCodec.BUFFER_FLAG_KEY_FRAME) != 0) {
