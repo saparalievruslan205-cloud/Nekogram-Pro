@@ -22,6 +22,17 @@ public final class DownloadQueuePolicy {
 
     public static final int FAIL_REASON_CANCELLED = 1;
 
+    public static final String PREFS_NAME = "pro_download_queue_state";
+
+    public static String pausedKeysPrefKey(int account) {
+        return "paused_keys_" + account;
+    }
+
+    public interface PausedKeysStore {
+        Set<String> loadPausedKeys();
+        void savePausedKeys(Set<String> pausedKeys);
+    }
+
     private DownloadQueuePolicy() {
     }
 
@@ -136,13 +147,13 @@ public final class DownloadQueuePolicy {
     }
 
     public static ItemState classifyItem(boolean isPausedFlag, int loaderState, int assignedActiveSoFar, int maxActiveHint) {
-        if (isPausedFlag || loaderState == LOADER_STATE_IDLE) {
+        if (isPausedFlag) {
             return ItemState.PAUSED;
         }
         if (loaderState == LOADER_STATE_ACTIVE) {
             return ItemState.ACTIVE;
         }
-        if (loaderState == LOADER_STATE_QUEUED) {
+        if (loaderState == LOADER_STATE_QUEUED || loaderState == LOADER_STATE_IDLE) {
             return ItemState.QUEUED;
         }
         int limit = Math.max(1, maxActiveHint);
@@ -198,6 +209,108 @@ public final class DownloadQueuePolicy {
         return new QueueSummary(active, queued, paused);
     }
 
+    /**
+     * Immutable O(1)-lookup classification snapshot built in a single O(n) pass.
+     */
+    public static final class QueueSnapshot {
+        public static final QueueSnapshot EMPTY = new QueueSnapshot(
+                Collections.emptyList(),
+                Collections.emptyMap(),
+                Collections.emptyMap(),
+                new QueueSummary(0, 0, 0),
+                Long.MIN_VALUE
+        );
+
+        public final List<ItemState> orderedStates;
+        public final Map<String, ItemState> stateByKey;
+        public final Map<String, Integer> indexByKey;
+        public final QueueSummary summary;
+        public final long builtAtElapsedMs;
+
+        private QueueSnapshot(
+                List<ItemState> orderedStates,
+                Map<String, ItemState> stateByKey,
+                Map<String, Integer> indexByKey,
+                QueueSummary summary,
+                long builtAtElapsedMs
+        ) {
+            this.orderedStates = orderedStates;
+            this.stateByKey = stateByKey;
+            this.indexByKey = indexByKey;
+            this.summary = summary;
+            this.builtAtElapsedMs = builtAtElapsedMs;
+        }
+
+        public static QueueSnapshot build(
+                List<String> keys,
+                List<Boolean> pausedFlags,
+                List<Integer> loaderStates,
+                int maxActiveHint,
+                long builtAtElapsedMs
+        ) {
+            if (keys == null || pausedFlags == null || loaderStates == null) {
+                return new QueueSnapshot(
+                        Collections.emptyList(),
+                        Collections.emptyMap(),
+                        Collections.emptyMap(),
+                        new QueueSummary(0, 0, 0),
+                        builtAtElapsedMs
+                );
+            }
+            int count = Math.min(keys.size(), Math.min(pausedFlags.size(), loaderStates.size()));
+            if (count == 0) {
+                return new QueueSnapshot(
+                        Collections.emptyList(),
+                        Collections.emptyMap(),
+                        Collections.emptyMap(),
+                        new QueueSummary(0, 0, 0),
+                        builtAtElapsedMs
+                );
+            }
+            List<ItemState> states = classifyQueue(pausedFlags.subList(0, count), loaderStates.subList(0, count), maxActiveHint);
+            Map<String, ItemState> stateMap = new HashMap<>(count * 2);
+            Map<String, Integer> indexMap = new HashMap<>(count * 2);
+            for (int i = 0; i < count; i++) {
+                String key = keys.get(i);
+                if (key != null && !key.isEmpty() && !stateMap.containsKey(key)) {
+                    stateMap.put(key, states.get(i));
+                    indexMap.put(key, i);
+                }
+            }
+            QueueSummary summary = summarizeStates(states);
+            return new QueueSnapshot(
+                    Collections.unmodifiableList(states),
+                    Collections.unmodifiableMap(stateMap),
+                    Collections.unmodifiableMap(indexMap),
+                    summary,
+                    builtAtElapsedMs
+            );
+        }
+
+        public ItemState getState(String key) {
+            if (key == null || key.isEmpty()) {
+                return null;
+            }
+            return stateByKey.get(key);
+        }
+
+        public int getIndex(String key) {
+            if (key == null || key.isEmpty()) {
+                return -1;
+            }
+            Integer index = indexByKey.get(key);
+            return index != null ? index : -1;
+        }
+
+        public boolean isFresh(long nowElapsedMs, long throttleMs) {
+            if (builtAtElapsedMs == Long.MIN_VALUE) {
+                return false;
+            }
+            long delta = nowElapsedMs - builtAtElapsedMs;
+            return delta >= 0L && delta < throttleMs;
+        }
+    }
+
     public static long computeSpeedBytesPerSec(long previousBytes, long previousTimeMs, long currentBytes, long currentTimeMs) {
         long dt = currentTimeMs - previousTimeMs;
         long db = currentBytes - previousBytes;
@@ -230,9 +343,54 @@ public final class DownloadQueuePolicy {
         private final Set<String> pausedKeys = new LinkedHashSet<>();
         private final Map<String, Integer> pendingPauseCancels = new HashMap<>();
         private boolean queuePaused;
+        private volatile PausedKeysStore store;
+
+        public QueueState() {
+            this(null);
+        }
+
+        public QueueState(PausedKeysStore store) {
+            if (store != null) {
+                attachStoreAndRestore(store);
+            }
+        }
+
+        public void attachStoreAndRestore(PausedKeysStore store) {
+            this.store = store;
+            if (store == null) {
+                return;
+            }
+            Set<String> restored;
+            try {
+                restored = store.loadPausedKeys();
+            } catch (Exception ignored) {
+                restored = null;
+            }
+            if (restored == null || restored.isEmpty()) {
+                return;
+            }
+            synchronized (lock) {
+                for (String key : restored) {
+                    if (key != null && !key.isEmpty()) {
+                        pausedKeys.add(key);
+                    }
+                }
+            }
+        }
+
+        private void persistIfAttached(Set<String> snapshot) {
+            PausedKeysStore currentStore = this.store;
+            if (currentStore != null) {
+                try {
+                    currentStore.savePausedKeys(snapshot);
+                } catch (Exception ignored) {
+                }
+            }
+        }
 
         public List<String> pauseAll(List<String> keys) {
             List<String> paused = new ArrayList<>();
+            Set<String> snapshot;
             synchronized (lock) {
                 if (keys != null) {
                     for (String key : keys) {
@@ -243,12 +401,15 @@ public final class DownloadQueuePolicy {
                     }
                 }
                 queuePaused = !paused.isEmpty();
+                snapshot = new LinkedHashSet<>(pausedKeys);
             }
+            persistIfAttached(snapshot);
             return paused;
         }
 
         public List<String> resumeAll(List<String> keys) {
             List<String> toResume = new ArrayList<>();
+            Set<String> snapshot;
             synchronized (lock) {
                 queuePaused = false;
                 if (keys != null) {
@@ -260,7 +421,9 @@ public final class DownloadQueuePolicy {
                     }
                 }
                 pausedKeys.clear();
+                snapshot = new LinkedHashSet<>(pausedKeys);
             }
+            persistIfAttached(snapshot);
             return toResume;
         }
 
@@ -268,19 +431,30 @@ public final class DownloadQueuePolicy {
             if (key == null || key.isEmpty()) {
                 return false;
             }
+            Set<String> snapshot;
             synchronized (lock) {
                 pausedKeys.add(key);
                 updateGlobalPausedFlagLocked(allQueueKeys);
-                return true;
+                snapshot = new LinkedHashSet<>(pausedKeys);
             }
+            persistIfAttached(snapshot);
+            return true;
         }
 
         public void resumeItem(String key) {
+            Set<String> snapshot = null;
             synchronized (lock) {
+                boolean changed = false;
                 if (key != null && !key.isEmpty()) {
-                    pausedKeys.remove(key);
+                    changed = pausedKeys.remove(key);
                 }
                 queuePaused = false;
+                if (changed) {
+                    snapshot = new LinkedHashSet<>(pausedKeys);
+                }
+            }
+            if (snapshot != null) {
+                persistIfAttached(snapshot);
             }
         }
 
@@ -294,9 +468,11 @@ public final class DownloadQueuePolicy {
         }
 
         public void removeItem(String key, Collection<String> remainingQueueKeys) {
+            Set<String> snapshot = null;
             synchronized (lock) {
+                boolean changed = false;
                 if (key != null && !key.isEmpty()) {
-                    pausedKeys.remove(key);
+                    changed = pausedKeys.remove(key);
                     pendingPauseCancels.remove(key);
                 }
                 if (remainingQueueKeys == null || remainingQueueKeys.isEmpty()) {
@@ -304,6 +480,12 @@ public final class DownloadQueuePolicy {
                 } else {
                     updateGlobalPausedFlagLocked(remainingQueueKeys);
                 }
+                if (changed) {
+                    snapshot = new LinkedHashSet<>(pausedKeys);
+                }
+            }
+            if (snapshot != null) {
+                persistIfAttached(snapshot);
             }
         }
 
@@ -311,9 +493,16 @@ public final class DownloadQueuePolicy {
             if (key == null || key.isEmpty()) {
                 return;
             }
+            Set<String> snapshot = null;
             synchronized (lock) {
-                pausedKeys.remove(key);
+                boolean changed = pausedKeys.remove(key);
                 pendingPauseCancels.remove(key);
+                if (changed) {
+                    snapshot = new LinkedHashSet<>(pausedKeys);
+                }
+            }
+            if (snapshot != null) {
+                persistIfAttached(snapshot);
             }
         }
 
@@ -372,25 +561,44 @@ public final class DownloadQueuePolicy {
         }
 
         public void retainKeys(Collection<String> validKeys) {
+            Set<String> snapshot = null;
             synchronized (lock) {
                 if (validKeys == null || validKeys.isEmpty()) {
+                    boolean changed = !pausedKeys.isEmpty();
                     pausedKeys.clear();
                     pendingPauseCancels.clear();
                     queuePaused = false;
-                    return;
+                    if (changed) {
+                        snapshot = Collections.emptySet();
+                    }
+                } else {
+                    Set<String> validSet = new LinkedHashSet<>(validKeys);
+                    boolean changed = pausedKeys.retainAll(validSet);
+                    pendingPauseCancels.keySet().retainAll(validSet);
+                    updateGlobalPausedFlagLocked(validSet);
+                    if (changed) {
+                        snapshot = new LinkedHashSet<>(pausedKeys);
+                    }
                 }
-                Set<String> validSet = new LinkedHashSet<>(validKeys);
-                pausedKeys.retainAll(validSet);
-                pendingPauseCancels.keySet().retainAll(validSet);
-                updateGlobalPausedFlagLocked(validSet);
+            }
+            if (snapshot != null) {
+                persistIfAttached(snapshot);
             }
         }
 
         public void clear() {
+            Set<String> snapshot = null;
             synchronized (lock) {
+                boolean changed = !pausedKeys.isEmpty();
                 pausedKeys.clear();
                 pendingPauseCancels.clear();
                 queuePaused = false;
+                if (changed) {
+                    snapshot = Collections.emptySet();
+                }
+            }
+            if (snapshot != null) {
+                persistIfAttached(snapshot);
             }
         }
 

@@ -10,9 +10,11 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 
 import javax.xml.parsers.DocumentBuilderFactory;
 
@@ -163,7 +165,7 @@ public class DownloadQueueManagerTest {
         assertFalse(summary.allPaused);
         assertTrue(summary.hasRunningDownloads());
 
-        // Mixed: active, starting (takes 2nd slot), queued, explicitly paused, idle-after-restart
+        // Mixed: active, starting (takes 2nd slot), queued, explicitly paused, idle-not-paused (queued, NOT paused)
         List<Boolean> mixedPaused = Arrays.asList(false, false, false, true, false);
         List<Integer> mixedLoader = Arrays.asList(
                 DownloadQueuePolicy.LOADER_STATE_ACTIVE,
@@ -172,16 +174,22 @@ public class DownloadQueueManagerTest {
                 DownloadQueuePolicy.LOADER_STATE_ACTIVE,
                 DownloadQueuePolicy.LOADER_STATE_IDLE
         );
-        DownloadQueuePolicy.QueueSummary mixedSummary = DownloadQueuePolicy.summarizeStates(
-                DownloadQueuePolicy.classifyQueue(mixedPaused, mixedLoader, 2)
-        );
-        assertEquals(new DownloadQueuePolicy.QueueSummary(2, 1, 2), mixedSummary);
+        List<DownloadQueuePolicy.ItemState> mixedStates = DownloadQueuePolicy.classifyQueue(mixedPaused, mixedLoader, 2);
+        assertEquals(Arrays.asList(
+                DownloadQueuePolicy.ItemState.ACTIVE,
+                DownloadQueuePolicy.ItemState.ACTIVE,
+                DownloadQueuePolicy.ItemState.QUEUED,
+                DownloadQueuePolicy.ItemState.PAUSED,
+                DownloadQueuePolicy.ItemState.QUEUED
+        ), mixedStates);
+        DownloadQueuePolicy.QueueSummary mixedSummary = DownloadQueuePolicy.summarizeStates(mixedStates);
+        assertEquals(new DownloadQueuePolicy.QueueSummary(2, 2, 1), mixedSummary);
         assertFalse(mixedSummary.allPaused);
 
-        // All paused
+        // All paused (requires explicit isPausedFlag == true)
         DownloadQueuePolicy.QueueSummary pausedSummary = DownloadQueuePolicy.summarizeStates(
                 DownloadQueuePolicy.classifyQueue(
-                        Arrays.asList(true, false),
+                        Arrays.asList(true, true),
                         Arrays.asList(DownloadQueuePolicy.LOADER_STATE_IDLE, DownloadQueuePolicy.LOADER_STATE_IDLE),
                         2
                 )
@@ -194,6 +202,91 @@ public class DownloadQueueManagerTest {
         DownloadQueuePolicy.QueueSummary emptySummary = DownloadQueuePolicy.summarizeStates(Collections.emptyList());
         assertTrue(emptySummary.isEmpty());
         assertFalse(emptySummary.allPaused);
+    }
+
+    @Test
+    public void idleLoaderWithoutPauseFlagIsQueuedNotPaused() {
+        assertEquals(
+                DownloadQueuePolicy.ItemState.QUEUED,
+                DownloadQueuePolicy.classifyItem(false, DownloadQueuePolicy.LOADER_STATE_IDLE, 0, 2)
+        );
+        assertEquals(
+                DownloadQueuePolicy.ItemState.PAUSED,
+                DownloadQueuePolicy.classifyItem(true, DownloadQueuePolicy.LOADER_STATE_IDLE, 0, 2)
+        );
+        assertEquals(
+                DownloadQueuePolicy.ItemState.PAUSED,
+                DownloadQueuePolicy.classifyItem(true, DownloadQueuePolicy.LOADER_STATE_ACTIVE, 0, 2)
+        );
+    }
+
+    @Test
+    public void pausedKeysPersistAndRestoreAcrossRestarts() {
+        final Set<String> backingStore = new LinkedHashSet<>();
+        DownloadQueuePolicy.PausedKeysStore store = new DownloadQueuePolicy.PausedKeysStore() {
+            @Override
+            public Set<String> loadPausedKeys() {
+                return new LinkedHashSet<>(backingStore);
+            }
+
+            @Override
+            public void savePausedKeys(Set<String> pausedKeys) {
+                backingStore.clear();
+                if (pausedKeys != null) {
+                    backingStore.addAll(pausedKeys);
+                }
+            }
+        };
+
+        DownloadQueuePolicy.QueueState session1 = new DownloadQueuePolicy.QueueState(store);
+        List<String> keys = Arrays.asList("2_101", "2_102", "2_103");
+        session1.pauseItem("2_101", keys);
+        session1.pauseItem("2_103", keys);
+        assertEquals(new LinkedHashSet<>(Arrays.asList("2_101", "2_103")), backingStore);
+
+        // Simulate app restart with a fresh QueueState attached to the same store
+        DownloadQueuePolicy.QueueState session2 = new DownloadQueuePolicy.QueueState(store);
+        assertTrue(session2.isPaused("2_101"));
+        assertFalse(session2.isPaused("2_102"));
+        assertTrue(session2.isPaused("2_103"));
+
+        // Retaining only surviving downloads prunes completed/removed key from persistence
+        session2.retainKeys(Arrays.asList("2_101", "2_102"));
+        assertTrue(session2.isPaused("2_101"));
+        assertFalse(session2.isPaused("2_103"));
+        assertEquals(new LinkedHashSet<>(Collections.singletonList("2_101")), backingStore);
+
+        // Resuming clears persistence
+        session2.resumeItem("2_101");
+        assertTrue(backingStore.isEmpty());
+    }
+
+    @Test
+    public void queueSnapshotSupportsO1LookupAndFreshnessThrottling() {
+        List<String> keys = Arrays.asList("2_1", "2_2", "2_3", "2_4");
+        List<Boolean> paused = Arrays.asList(false, false, true, false);
+        List<Integer> loader = Arrays.asList(
+                DownloadQueuePolicy.LOADER_STATE_ACTIVE,
+                DownloadQueuePolicy.LOADER_STATE_QUEUED,
+                DownloadQueuePolicy.LOADER_STATE_IDLE,
+                DownloadQueuePolicy.LOADER_STATE_IDLE
+        );
+
+        DownloadQueuePolicy.QueueSnapshot snapshot = DownloadQueuePolicy.QueueSnapshot.build(keys, paused, loader, 2, 1_000L);
+        assertEquals(DownloadQueuePolicy.ItemState.ACTIVE, snapshot.getState("2_1"));
+        assertEquals(DownloadQueuePolicy.ItemState.QUEUED, snapshot.getState("2_2"));
+        assertEquals(DownloadQueuePolicy.ItemState.PAUSED, snapshot.getState("2_3"));
+        assertEquals(DownloadQueuePolicy.ItemState.QUEUED, snapshot.getState("2_4"));
+        assertNull(snapshot.getState("missing"));
+
+        assertEquals(0, snapshot.getIndex("2_1"));
+        assertEquals(2, snapshot.getIndex("2_3"));
+        assertEquals(-1, snapshot.getIndex("missing"));
+
+        assertEquals(new DownloadQueuePolicy.QueueSummary(1, 2, 1), snapshot.summary);
+        assertTrue(snapshot.isFresh(1_100L, 150L));
+        assertFalse(snapshot.isFresh(1_150L, 150L));
+        assertFalse(DownloadQueuePolicy.QueueSnapshot.EMPTY.isFresh(1_000L, 150L));
     }
 
     @Test

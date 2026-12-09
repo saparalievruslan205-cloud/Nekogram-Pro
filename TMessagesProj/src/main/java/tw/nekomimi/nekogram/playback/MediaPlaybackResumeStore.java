@@ -7,12 +7,16 @@ import android.os.SystemClock;
 import org.json.JSONArray;
 import org.json.JSONObject;
 import org.telegram.messenger.ApplicationLoader;
+import org.telegram.messenger.DialogObject;
 import org.telegram.messenger.MessageObject;
 import org.telegram.messenger.Utilities;
 import org.telegram.tgnet.TLRPC;
 
+import java.util.AbstractMap;
+import java.util.ArrayList;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.Executor;
@@ -29,10 +33,12 @@ public class MediaPlaybackResumeStore {
     public static final int MAX_ENTRIES = 500;
     public static final long MIN_DURATION_MS = 3 * 60 * 1000L;
     public static final long MIN_SAVE_POSITION_MS = 10_000L;
+    public static final float MIN_SAVE_POSITION_RATIO = 0.03f;
     public static final float COMPLETION_THRESHOLD_RATIO = 0.95f;
     public static final long COMPLETION_REMAINING_MS = 15_000L;
     public static final long RESUME_BACKOFF_MS = 2_000L;
     public static final long DISK_FLUSH_INTERVAL_MS = 5_000L;
+    public static final long MAX_ENTRY_AGE_MS = 90L * 24L * 60L * 60L * 1000L;
 
     public interface Clock {
         long elapsedRealtimeMs();
@@ -87,6 +93,7 @@ public class MediaPlaybackResumeStore {
     }
 
     private final Object lock = new Object();
+    private final Object persistWriteLock = new Object();
     private final int maxEntries;
     private final Clock clock;
     private final Executor persistExecutor;
@@ -120,8 +127,54 @@ public class MediaPlaybackResumeStore {
         };
     }
 
-    public static String buildKey(MessageObject messageObject) {
+    /**
+     * Checks privacy and content eligibility for remembering playback position.
+     * Excludes secret chats, self-destructing/view-once media (TTL), unpurchased paid media,
+     * sponsored messages, and noforwards/protected messages.
+     */
+    public static boolean isEligible(MessageObject messageObject) {
         if (messageObject == null) {
+            return false;
+        }
+        if (DialogObject.isEncryptedDialog(messageObject.getDialogId())) {
+            return false;
+        }
+        if (messageObject.isSecretMedia() || messageObject.isSponsored()) {
+            return false;
+        }
+        TLRPC.Message owner = messageObject.messageOwner;
+        if (owner != null) {
+            if (owner instanceof TLRPC.TL_message_secret) {
+                return false;
+            }
+            if (owner.ttl > 0 || owner.noforwards) {
+                return false;
+            }
+            TLRPC.MessageMedia media = MessageObject.getMedia(owner);
+            if (media != null) {
+                if (media.ttl_seconds != 0) {
+                    return false;
+                }
+                if (media instanceof TLRPC.TL_messageMediaPaidMedia) {
+                    if (media.extended_media == null || media.extended_media.isEmpty()) {
+                        return false;
+                    }
+                    for (int i = 0; i < media.extended_media.size(); i++) {
+                        if (media.extended_media.get(i) instanceof TLRPC.TL_messageExtendedMediaPreview) {
+                            return false;
+                        }
+                    }
+                }
+            }
+        }
+        if (messageObject.hasPaidMediaPreview() || messageObject.hasExtendedMediaPreview()) {
+            return false;
+        }
+        return true;
+    }
+
+    public static String buildKey(MessageObject messageObject) {
+        if (!isEligible(messageObject)) {
             return null;
         }
         TLRPC.Document document = messageObject.getDocument();
@@ -143,6 +196,17 @@ public class MediaPlaybackResumeStore {
         return durationMs >= MIN_DURATION_MS;
     }
 
+    /**
+     * Minimum playback position before saving/resuming: max(10s, 3% of duration).
+     */
+    public static long minSavePositionMs(long durationMs) {
+        if (durationMs <= 0L) {
+            return MIN_SAVE_POSITION_MS;
+        }
+        long ratioMs = Math.round(durationMs * (double) MIN_SAVE_POSITION_RATIO);
+        return Math.max(MIN_SAVE_POSITION_MS, ratioMs);
+    }
+
     public static boolean isCompleted(long positionMs, long durationMs) {
         if (durationMs <= 0L) {
             return false;
@@ -160,12 +224,12 @@ public class MediaPlaybackResumeStore {
 
     public static boolean shouldSavePosition(long positionMs, long durationMs) {
         return isEligibleDuration(durationMs)
-                && positionMs >= MIN_SAVE_POSITION_MS
+                && positionMs >= minSavePositionMs(durationMs)
                 && !isCompleted(positionMs, durationMs);
     }
 
     public static long computeResumePositionMs(long savedPositionMs, long durationMs) {
-        if (savedPositionMs < MIN_SAVE_POSITION_MS) {
+        if (savedPositionMs < minSavePositionMs(durationMs)) {
             return -1L;
         }
         if (durationMs > 0L) {
@@ -193,26 +257,33 @@ public class MediaPlaybackResumeStore {
     }
 
     public boolean isEnabled() {
+        Runnable persistTask;
+        boolean result;
         synchronized (lock) {
-            ensureLoadedLocked();
-            return enabled;
+            persistTask = ensureLoadedLocked();
+            result = enabled;
         }
+        dispatchPersist(persistTask);
+        return result;
     }
 
     public void setEnabled(boolean enabled) {
         final SharedPreferences prefs;
+        final Runnable persistTask;
+        final boolean changed;
         synchronized (lock) {
-            ensureLoadedLocked();
-            if (this.enabled == enabled) {
-                return;
-            }
-            this.enabled = enabled;
-            if (!loaded) {
-                enabledOverriddenBeforeLoad = true;
+            persistTask = ensureLoadedLocked();
+            changed = this.enabled != enabled;
+            if (changed) {
+                this.enabled = enabled;
+                if (!loaded) {
+                    enabledOverriddenBeforeLoad = true;
+                }
             }
             prefs = preferences;
         }
-        if (prefs != null) {
+        dispatchPersist(persistTask);
+        if (changed && prefs != null) {
             persistExecutor.execute(() -> {
                 try {
                     prefs.edit().putBoolean(KEY_ENABLED, enabled).apply();
@@ -234,58 +305,98 @@ public class MediaPlaybackResumeStore {
         if (key == null || key.isEmpty()) {
             return -1L;
         }
+        Runnable persistTask = null;
+        long result = -1L;
         synchronized (lock) {
-            ensureLoadedLocked();
+            persistTask = ensureLoadedLocked();
             if (!enabled) {
-                return -1L;
-            }
-            Entry entry = entries.get(key);
-            if (entry == null) {
-                return -1L;
-            }
-            long effectiveDuration = currentDurationMs > 0L ? currentDurationMs : entry.durationMs;
-            long targetMs = computeResumePositionMs(entry.positionMs, effectiveDuration);
-            if (targetMs < 0L) {
-                if (effectiveDuration > 0L && (!isEligibleDuration(effectiveDuration) || isCompleted(entry.positionMs, effectiveDuration))) {
-                    entries.remove(key);
-                    dirty = true;
-                    flushLocked(clock.elapsedRealtimeMs());
+                // fall through to execute any load-time pruning flush
+            } else {
+                Entry entry = entries.get(key);
+                if (entry != null) {
+                    long effectiveDuration = currentDurationMs > 0L ? currentDurationMs : entry.durationMs;
+                    long targetMs = computeResumePositionMs(entry.positionMs, effectiveDuration);
+                    if (targetMs < 0L) {
+                        if (effectiveDuration > 0L && (!isEligibleDuration(effectiveDuration) || isCompleted(entry.positionMs, effectiveDuration))) {
+                            entries.remove(key);
+                            dirty = true;
+                            persistTask = prepareFlushLocked(clock.elapsedRealtimeMs());
+                        }
+                    } else {
+                        result = targetMs;
+                    }
                 }
-                return -1L;
             }
-            return targetMs;
         }
+        dispatchPersist(persistTask);
+        return result;
     }
 
     public long getSavedRawPositionMs(String key) {
         if (key == null || key.isEmpty()) {
             return -1L;
         }
+        Runnable persistTask;
+        long result;
         synchronized (lock) {
-            ensureLoadedLocked();
+            persistTask = ensureLoadedLocked();
             Entry entry = entries.get(key);
-            return entry != null ? entry.positionMs : -1L;
+            result = entry != null ? entry.positionMs : -1L;
         }
+        dispatchPersist(persistTask);
+        return result;
     }
 
     public int size() {
+        Runnable persistTask;
+        int result;
         synchronized (lock) {
-            ensureLoadedLocked();
-            return entries.size();
+            persistTask = ensureLoadedLocked();
+            result = entries.size();
         }
+        dispatchPersist(persistTask);
+        return result;
     }
 
     public void clear(String key) {
         if (key == null || key.isEmpty()) {
             return;
         }
+        Runnable persistTask;
         synchronized (lock) {
-            ensureLoadedLocked();
+            persistTask = ensureLoadedLocked();
             if (entries.remove(key) != null) {
                 dirty = true;
-                flushLocked(clock.elapsedRealtimeMs());
+                persistTask = prepareFlushLocked(clock.elapsedRealtimeMs());
             }
         }
+        dispatchPersist(persistTask);
+    }
+
+    /**
+     * Removes all saved playback positions belonging to {@code account} (e.g. on logout).
+     */
+    public void clearAccount(int account) {
+        final String docPrefix = "doc:" + account + ":";
+        final String msgPrefix = "msg:" + account + ":";
+        Runnable persistTask;
+        synchronized (lock) {
+            persistTask = ensureLoadedLocked();
+            boolean removed = false;
+            Iterator<String> it = entries.keySet().iterator();
+            while (it.hasNext()) {
+                String k = it.next();
+                if (k != null && (k.startsWith(docPrefix) || k.startsWith(msgPrefix))) {
+                    it.remove();
+                    removed = true;
+                }
+            }
+            if (removed) {
+                dirty = true;
+                persistTask = prepareFlushLocked(clock.elapsedRealtimeMs());
+            }
+        }
+        dispatchPersist(persistTask);
     }
 
     public void clearAll() {
@@ -302,116 +413,150 @@ public class MediaPlaybackResumeStore {
         }
         if (prefs != null) {
             persistExecutor.execute(() -> {
-                if (generation != latestQueuedGeneration) {
-                    return;
-                }
-                try {
-                    prefs.edit().remove(KEY_ENTRIES_JSON).apply();
-                } catch (Exception ignored) {
+                synchronized (persistWriteLock) {
+                    if (generation != latestQueuedGeneration) {
+                        return;
+                    }
+                    try {
+                        prefs.edit().remove(KEY_ENTRIES_JSON).apply();
+                    } catch (Exception ignored) {
+                    }
                 }
             });
         }
     }
 
     public void flush() {
+        Runnable persistTask;
         synchronized (lock) {
-            ensureLoadedLocked();
+            persistTask = ensureLoadedLocked();
             if (dirty) {
-                flushLocked(clock.elapsedRealtimeMs());
+                persistTask = prepareFlushLocked(clock.elapsedRealtimeMs());
             }
         }
+        dispatchPersist(persistTask);
     }
 
     private void updateProgressInternal(String key, long positionMs, long durationMs, boolean immediate) {
         if (key == null || key.isEmpty() || !isEligibleDuration(durationMs)) {
             return;
         }
+        Runnable persistTask;
         synchronized (lock) {
-            ensureLoadedLocked();
+            persistTask = ensureLoadedLocked();
             if (!enabled) {
-                return;
-            }
-            long nowElapsed = clock.elapsedRealtimeMs();
-            if (isCompleted(positionMs, durationMs)) {
-                if (entries.remove(key) != null) {
-                    dirty = true;
-                    flushLocked(nowElapsed);
+                // still run any pending load-pruning flush outside lock
+            } else {
+                long nowElapsed = clock.elapsedRealtimeMs();
+                if (isCompleted(positionMs, durationMs)) {
+                    if (entries.remove(key) != null) {
+                        dirty = true;
+                        persistTask = prepareFlushLocked(nowElapsed);
+                    }
+                } else if (positionMs < minSavePositionMs(durationMs)) {
+                    if (immediate && dirty) {
+                        persistTask = prepareFlushLocked(nowElapsed);
+                    }
+                } else {
+                    Entry existing = entries.get(key);
+                    if (existing == null || existing.positionMs != positionMs || existing.durationMs != durationMs) {
+                        entries.put(key, new Entry(positionMs, durationMs, clock.currentTimeMs()));
+                        dirty = true;
+                    }
+                    if (dirty && (immediate
+                            || lastDiskFlushElapsedMs == Long.MIN_VALUE
+                            || nowElapsed < lastDiskFlushElapsedMs
+                            || nowElapsed - lastDiskFlushElapsedMs >= DISK_FLUSH_INTERVAL_MS)) {
+                        persistTask = prepareFlushLocked(nowElapsed);
+                    }
                 }
-                return;
-            }
-            if (positionMs < MIN_SAVE_POSITION_MS) {
-                if (immediate && dirty) {
-                    flushLocked(nowElapsed);
-                }
-                return;
-            }
-            Entry existing = entries.get(key);
-            if (existing == null || existing.positionMs != positionMs || existing.durationMs != durationMs) {
-                entries.put(key, new Entry(positionMs, durationMs, clock.currentTimeMs()));
-                dirty = true;
-            }
-            if (dirty && (immediate
-                    || lastDiskFlushElapsedMs == Long.MIN_VALUE
-                    || nowElapsed < lastDiskFlushElapsedMs
-                    || nowElapsed - lastDiskFlushElapsedMs >= DISK_FLUSH_INTERVAL_MS)) {
-                flushLocked(nowElapsed);
             }
         }
+        dispatchPersist(persistTask);
     }
 
-    private void flushLocked(long nowElapsed) {
-        SharedPreferences prefs = preferences;
+    /**
+     * Captures a shallow copy of entries in LRU order under {@link #lock} and returns a
+     * background runnable that serializes JSON and writes via {@code apply()} outside {@link #lock}.
+     */
+    private Runnable prepareFlushLocked(long nowElapsed) {
+        final SharedPreferences prefs = preferences;
         if (prefs == null) {
-            return;
+            return null;
         }
-        String snapshot = serializeEntriesLocked();
+        final List<Map.Entry<String, Entry>> snapshot = new ArrayList<>(entries.size());
+        for (Map.Entry<String, Entry> item : entries.entrySet()) {
+            Entry value = item.getValue();
+            if (value != null) {
+                snapshot.add(new AbstractMap.SimpleImmutableEntry<>(item.getKey(), value));
+            }
+        }
         dirty = false;
         lastDiskFlushElapsedMs = nowElapsed;
         final long generation = ++writeGeneration;
         latestQueuedGeneration = generation;
-        persistExecutor.execute(() -> {
+        return () -> {
             if (generation != latestQueuedGeneration) {
                 return;
             }
-            try {
-                prefs.edit().putString(KEY_ENTRIES_JSON, snapshot).apply();
-            } catch (Exception ignored) {
+            final String json = serializeSnapshot(snapshot);
+            synchronized (persistWriteLock) {
+                if (generation != latestQueuedGeneration) {
+                    return;
+                }
+                try {
+                    prefs.edit().putString(KEY_ENTRIES_JSON, json).apply();
+                } catch (Exception ignored) {
+                }
             }
-        });
+        };
     }
 
-    private void ensureLoadedLocked() {
+    private void dispatchPersist(Runnable persistTask) {
+        if (persistTask != null) {
+            persistExecutor.execute(persistTask);
+        }
+    }
+
+    private Runnable ensureLoadedLocked() {
         if (loaded) {
-            return;
+            return null;
         }
         if (preferences == null && lazyResolvePrefs) {
             Context context = ApplicationLoader.applicationContext;
             if (context == null) {
-                return;
+                return null;
             }
             preferences = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
         }
         if (preferences == null) {
             loaded = true;
-            return;
+            return null;
         }
         loaded = true;
+        boolean pruned = false;
         try {
             if (!enabledOverriddenBeforeLoad) {
                 enabled = preferences.getBoolean(KEY_ENABLED, true);
             }
             String json = preferences.getString(KEY_ENTRIES_JSON, null);
             if (json != null && !json.isEmpty()) {
-                parseEntriesLocked(json);
+                pruned = parseEntriesLocked(json);
             }
         } catch (Exception ignored) {
             entries.clear();
         }
+        if (pruned) {
+            dirty = true;
+            return prepareFlushLocked(clock.elapsedRealtimeMs());
+        }
+        return null;
     }
 
-    private String serializeEntriesLocked() {
+    private static String serializeSnapshot(List<Map.Entry<String, Entry>> snapshot) {
         JSONArray array = new JSONArray();
-        for (Map.Entry<String, Entry> item : entries.entrySet()) {
+        for (int i = 0; i < snapshot.size(); i++) {
+            Map.Entry<String, Entry> item = snapshot.get(i);
             Entry value = item.getValue();
             if (value == null) {
                 continue;
@@ -429,13 +574,16 @@ public class MediaPlaybackResumeStore {
         return array.toString();
     }
 
-    private void parseEntriesLocked(String json) {
+    private boolean parseEntriesLocked(String json) {
+        boolean pruned = false;
+        long nowWallMs = clock.currentTimeMs();
         try {
             JSONArray array = new JSONArray(json);
             LinkedHashMap<String, Entry> loadedEntries = new LinkedHashMap<>();
             for (int i = 0; i < array.length(); i++) {
                 JSONObject obj = array.optJSONObject(i);
                 if (obj == null) {
+                    pruned = true;
                     continue;
                 }
                 String key = obj.optString("k", null);
@@ -443,6 +591,11 @@ public class MediaPlaybackResumeStore {
                 long durationMs = obj.optLong("d", -1L);
                 long updatedAtMs = obj.optLong("t", 0L);
                 if (key == null || key.isEmpty() || !shouldSavePosition(positionMs, durationMs)) {
+                    pruned = true;
+                    continue;
+                }
+                if (updatedAtMs > 0L && nowWallMs > updatedAtMs && (nowWallMs - updatedAtMs) > MAX_ENTRY_AGE_MS) {
+                    pruned = true;
                     continue;
                 }
                 loadedEntries.remove(key);
@@ -456,6 +609,9 @@ public class MediaPlaybackResumeStore {
             }
             entries.clear();
             int skip = Math.max(0, loadedEntries.size() - maxEntries);
+            if (skip > 0) {
+                pruned = true;
+            }
             Iterator<Map.Entry<String, Entry>> it = loadedEntries.entrySet().iterator();
             while (it.hasNext()) {
                 Map.Entry<String, Entry> next = it.next();
@@ -467,5 +623,6 @@ public class MediaPlaybackResumeStore {
             }
         } catch (Exception ignored) {
         }
+        return pruned;
     }
 }

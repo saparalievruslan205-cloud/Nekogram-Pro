@@ -207,7 +207,8 @@ public class SearchDownloadsContainer extends FrameLayout implements Notificatio
                 boolean inQueue = position >= downloadingFilesStartRow && position < downloadingFilesEndRow;
                 if (inQueue && !messageObject.mediaExists && !messageObject.attachPathExists) {
                     DownloadController controller = DownloadController.getInstance(currentAccount);
-                    if (controller.isDownloadPaused(messageObject)) {
+                    boolean isLoading = FileLoader.getInstance(currentAccount).isLoadingFile(messageObject.getFileName());
+                    if (controller.isDownloadPaused(messageObject) || !isLoading) {
                         controller.resumeDownload(messageObject);
                     } else {
                         controller.pauseDownload(messageObject);
@@ -564,9 +565,20 @@ public class SearchDownloadsContainer extends FrameLayout implements Notificatio
 
     private void refreshQueueStateSnapshot() {
         DownloadController controller = DownloadController.getInstance(currentAccount);
+        FileLoader fileLoader = FileLoader.getInstance(currentAccount);
         currentItemStates = controller.classifyDownloadItems(currentLoadingFiles);
         currentQueueSummary = DownloadQueuePolicy.summarizeStates(currentItemStates);
-        hasCurrentDownload = currentQueueSummary.hasRunningDownloads();
+        boolean anyLoading = currentQueueSummary.activeCount > 0;
+        if (!anyLoading && currentQueueSummary.queuedCount > 0) {
+            for (int i = 0; i < currentLoadingFiles.size(); i++) {
+                MessageObject msg = currentLoadingFiles.get(i);
+                if (msg != null && fileLoader.isLoadingFile(msg.getFileName())) {
+                    anyLoading = true;
+                    break;
+                }
+            }
+        }
+        hasCurrentDownload = anyLoading;
     }
 
     private String formatQueueHeaderSummary(DownloadQueuePolicy.QueueSummary summary) {
@@ -653,6 +665,7 @@ public class SearchDownloadsContainer extends FrameLayout implements Notificatio
         int queueIndex = controller.getDownloadQueueIndex(messageObject);
         boolean canPrioritize = queueIndex > 0;
         boolean paused = controller.isDownloadPaused(messageObject);
+        boolean canResume = paused || !FileLoader.getInstance(currentAccount).isLoadingFile(messageObject.getFileName());
 
         ItemOptions options = ItemOptions.makeOptions(parentFragment, anchorView);
         options.addIf(
@@ -665,10 +678,10 @@ public class SearchDownloadsContainer extends FrameLayout implements Notificatio
                 }
         );
         options.add(
-                paused ? R.drawable.msg_round_play_m : R.drawable.msg_round_pause_m,
-                LocaleController.getString(paused ? R.string.ProDownloadQueueResume : R.string.ProDownloadQueuePause),
+                canResume ? R.drawable.msg_round_play_m : R.drawable.msg_round_pause_m,
+                LocaleController.getString(canResume ? R.string.ProDownloadQueueResume : R.string.ProDownloadQueuePause),
                 () -> {
-                    if (paused) {
+                    if (canResume) {
                         controller.resumeDownload(messageObject);
                     } else {
                         controller.pauseDownload(messageObject);
