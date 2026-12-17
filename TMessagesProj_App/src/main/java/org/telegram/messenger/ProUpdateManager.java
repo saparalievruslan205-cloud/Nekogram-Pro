@@ -18,13 +18,13 @@ import java.util.ArrayList;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
-/** Update feed for the separately installed Nekogram Pro companion. */
+/** Update feed for the separately installed NexusGram companion. */
 final class ProUpdateManager {
     private static final String RELEASE_API =
-            "https://api.github.com/repos/saparalievruslan205-cloud/Nekogram-Pro/releases/latest";
+            "https://api.github.com/repos/saparalievruslan205-cloud/NexusGram/releases/latest";
     private static final String DOWNLOAD_PREFIX =
-            "https://github.com/saparalievruslan205-cloud/Nekogram-Pro/releases/download/";
-    private static final Pattern TAG = Pattern.compile("pro-([0-9]+)-([0-9]+(?:\\.[0-9]+){1,3})");
+            "https://github.com/saparalievruslan205-cloud/NexusGram/releases/download/";
+    private static final Pattern TAG = Pattern.compile("(?:nexus|pro)-([0-9]+)-([0-9]+(?:\\.[0-9]+){1,3})");
     private static final long CHECK_INTERVAL_MS = 6 * 60 * 60 * 1000L;
     private static final int MAX_RESPONSE_BYTES = 1024 * 1024;
 
@@ -126,7 +126,7 @@ final class ProUpdateManager {
         connection.setConnectTimeout(6000);
         connection.setReadTimeout(6000);
         connection.setRequestProperty("Accept", "application/vnd.github+json");
-        connection.setRequestProperty("User-Agent", "Nekogram-Pro");
+        connection.setRequestProperty("User-Agent", "NexusGram");
         try {
             int status = connection.getResponseCode();
             if (status == 404) {
@@ -190,7 +190,7 @@ final class ProUpdateManager {
                 }
                 String name = asset.optString("name");
                 String url = asset.optString("browser_download_url");
-                if (name.startsWith("Nekogram-Pro-") && name.endsWith(suffix)
+                if ((name.startsWith("NexusGram-") || name.startsWith("Nekogram-Pro-")) && name.endsWith(suffix)
                         && url.equals(DOWNLOAD_PREFIX + tag + "/" + name)) {
                     return url;
                 }
