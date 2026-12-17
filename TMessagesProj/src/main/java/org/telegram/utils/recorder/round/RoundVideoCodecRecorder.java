@@ -34,7 +34,8 @@ final class RoundVideoCodecRecorder implements RoundVideoGlProcessor.FrameTiming
     }
 
     private static final int AUDIO_SAMPLE_RATE = 48_000;
-    static final int AUDIO_BIT_RATE = 64_000;
+    static final int AUDIO_BIT_RATE = RoundVideoQualityConfig.AUDIO_BITRATE_STANDARD;
+    static final int AUDIO_BIT_RATE_ENHANCED = RoundVideoQualityConfig.AUDIO_BITRATE_ENHANCED;
     private static final int AUDIO_BYTES_PER_FRAME = 2;
     private static final int AUDIO_FRAMES_PER_INPUT = 1024;
     private static final int AUDIO_BYTES_PER_INPUT =
@@ -119,7 +120,9 @@ final class RoundVideoCodecRecorder implements RoundVideoGlProcessor.FrameTiming
         this.timelineOffsetUs = timelineOffsetUs;
         this.outputSize = outputSize;
         this.videoBitrate = videoBitrate;
-        this.audioBitrate = audioBitrate > 0 ? audioBitrate : AUDIO_BIT_RATE;
+        boolean qualityEnabled = RoundVideoQualityConfig.isEnabled()
+                || MediaQualityPolicy.isMaxQualitySendingActive();
+        this.audioBitrate = resolveEffectiveAudioBitrate(audioBitrate, qualityEnabled);
         this.videoFrameRate = videoFrameRate;
         this.diagnostics = diagnostics;
         this.errorListener = errorListener;
@@ -301,6 +304,19 @@ final class RoundVideoCodecRecorder implements RoundVideoGlProcessor.FrameTiming
         audioReadyListener = null;
         videoReadyListener = null;
         pendingAudioSamples.clear();
+    }
+
+    /**
+     * Resolves the effective mono 48 kHz AAC bitrate: lifts to 96 kbps when round-video quality
+     * tuning is enabled (while preserving higher explicit bitrates such as 128 kbps max-quality),
+     * and stays at 64 kbps (or explicit requested bitrate) when tuning is disabled.
+     */
+    static int resolveEffectiveAudioBitrate(int requestedAudioBitrate, boolean qualityEnabled) {
+        int target = RoundVideoQualityConfig.resolveAudioBitrate(qualityEnabled);
+        if (requestedAudioBitrate <= 0) {
+            return target;
+        }
+        return qualityEnabled ? Math.max(requestedAudioBitrate, target) : requestedAudioBitrate;
     }
 
     /**

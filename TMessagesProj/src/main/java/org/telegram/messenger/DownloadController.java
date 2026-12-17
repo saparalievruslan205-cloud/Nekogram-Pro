@@ -2173,7 +2173,7 @@ public class DownloadController extends BaseController implements NotificationCe
         if (mc == null) {
             return 2;
         }
-        return Math.max(1, mc.largeQueueMaxActiveOperations);
+        return Math.max(1, mc.config.largeQueueMaxActiveOperations.get());
     }
 
     private boolean isOnUIThread() {

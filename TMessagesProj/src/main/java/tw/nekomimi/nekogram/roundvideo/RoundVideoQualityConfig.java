@@ -15,6 +15,10 @@ import org.telegram.messenger.FileLog;
 public final class RoundVideoQualityConfig {
 
     public static final String PREFS_NAME = "pro_round_video_quality";
+    /** Stock Telegram round-video AAC mono bitrate (64 kbps, 48 kHz). */
+    public static final int AUDIO_BITRATE_STANDARD = 64_000;
+    /** Enhanced Pro round-video AAC mono bitrate (96 kbps, 48 kHz). */
+    public static final int AUDIO_BITRATE_ENHANCED = 96_000;
     private static final String KEY_ENABLED = "enabled";
     private static final String KEY_SHADER_ENHANCEMENT = "shader_enhancement";
     private static final String KEY_LOW_LIGHT_ADAPTIVE_FPS = "low_light_adaptive_fps";
@@ -71,6 +75,16 @@ public final class RoundVideoQualityConfig {
     public static boolean isLowLightAdaptiveFpsEnabled() {
         ensureLoaded();
         return enabled && lowLightAdaptiveFps;
+    }
+
+    /** Returns the preferred AAC mono audio bitrate (96 kbps when quality tuning is enabled, 64 kbps otherwise). */
+    public static int getPreferredAudioBitrate() {
+        return resolveAudioBitrate(isEnabled());
+    }
+
+    /** Pure helper resolving the AAC mono audio bitrate from the quality tuning toggle. */
+    public static int resolveAudioBitrate(boolean qualityEnabled) {
+        return qualityEnabled ? AUDIO_BITRATE_ENHANCED : AUDIO_BITRATE_STANDARD;
     }
 
     public static void setLowLightAdaptiveFpsEnabled(boolean value) {

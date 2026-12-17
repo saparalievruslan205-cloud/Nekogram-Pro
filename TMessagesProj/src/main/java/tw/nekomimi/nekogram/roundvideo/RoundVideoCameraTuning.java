@@ -37,6 +37,51 @@ public final class RoundVideoCameraTuning {
     /** Matches {@code CameraCharacteristics.INFO_SUPPORTED_HARDWARE_LEVEL_3} (added in API 24). */
     public static final int HARDWARE_LEVEL_3 = 3;
 
+    /** Tiered recovery action when the active camera delivers no first frame before timeout. */
+    public enum FirstFrameTimeoutAction {
+        /** Timer belongs to a superseded or closed session; do nothing. */
+        IGNORE_STALE,
+        /** First timeout in dual-active mode: drop standby camera and retry single-camera with ISP intact. */
+        FALLBACK_FROM_DUAL_ACTIVE,
+        /** First timeout in single-camera mode: reopen the camera once with ISP intact. */
+        REOPEN_SINGLE_CAMERA,
+        /** Second timeout while ISP tuning is active: disable ISP tuning for this session and reopen. */
+        DISABLE_ISP_AND_REOPEN,
+        /** Recovery attempts exhausted: report an unrecoverable error. */
+        REPORT_ERROR
+    }
+
+    /**
+     * Pure tiered recovery decision for {@code FIRST_FRAME_TIMEOUT_MS}:
+     * <ol>
+     *   <li>Ignore stale timers from closed/superseded sessions.</li>
+     *   <li>On first timeout, keep ISP tuning enabled and either drop dual-active or reopen single camera.</li>
+     *   <li>Only on a subsequent timeout while ISP tuning is active, disable ISP tuning for the session and retry.</li>
+     *   <li>Otherwise report an error.</li>
+     * </ol>
+     */
+    @NonNull
+    public static FirstFrameTimeoutAction decideFirstFrameTimeoutAction(
+            boolean sessionCurrent,
+            boolean dualActiveMode,
+            boolean firstFrameRecoveryAttempted,
+            boolean lastRepeatingUsedIspTuning,
+            boolean ispTuningDisabledForSession
+    ) {
+        if (!sessionCurrent) {
+            return FirstFrameTimeoutAction.IGNORE_STALE;
+        }
+        if (!firstFrameRecoveryAttempted) {
+            return dualActiveMode
+                    ? FirstFrameTimeoutAction.FALLBACK_FROM_DUAL_ACTIVE
+                    : FirstFrameTimeoutAction.REOPEN_SINGLE_CAMERA;
+        }
+        if (lastRepeatingUsedIspTuning && !ispTuningDisabledForSession) {
+            return FirstFrameTimeoutAction.DISABLE_ISP_AND_REOPEN;
+        }
+        return FirstFrameTimeoutAction.REPORT_ERROR;
+    }
+
     private RoundVideoCameraTuning() {
     }
 

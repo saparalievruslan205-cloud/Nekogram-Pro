@@ -50,6 +50,7 @@ public class PushListenerController {
         Utilities.stageQueue.postRunnable(() -> {
             ConnectionsManager.setRegId(token, pushType, SharedConfig.pushStringStatus);
             if (token == null) {
+                tw.nekomimi.nekogram.nexus.push.NexusPushWatchdog.ensurePushConnections(false);
                 return;
             }
             boolean sendStat = false;

@@ -14,6 +14,9 @@ import org.telegram.messenger.support.JobIntentService;
 
 import java.util.concurrent.CountDownLatch;
 
+import tw.nekomimi.nekogram.nexus.push.NexusPushConfig;
+import tw.nekomimi.nekogram.nexus.push.NexusPushWatchdog;
+
 public class KeepAliveJob extends JobIntentService {
 
     private static volatile CountDownLatch countDownLatch;
@@ -73,6 +76,7 @@ public class KeepAliveJob extends JobIntentService {
         if (BuildVars.LOGS_ENABLED) {
             FileLog.d("started keep-alive job");
         }
+        NexusPushWatchdog.ensurePushConnections(NexusPushConfig.isAggressiveReconnectEnabled());
         Utilities.globalQueue.postRunnable(finishJobByTimeoutRunnable, 60 * 1000);
         try {
             countDownLatch.await();

@@ -24,6 +24,9 @@ import org.telegram.ui.Components.blur3.drawable.BlurredBackgroundDrawable;
 import org.telegram.ui.Components.inset.InAppKeyboardInsetView;
 import org.telegram.ui.Components.inset.WindowInsetsProvider;
 
+import tw.nekomimi.nekogram.nexus.NexusVisualConfig;
+import tw.nekomimi.nekogram.nexus.ui.InputSnowflakesOverlay;
+
 public class ChatInputViewsContainer extends FrameLayout implements Theme.Colorable {
     public static final int INPUT_BUBBLE_RADIUS = 22;
     public static final int INPUT_KEYBOARD_RADIUS = 29;
@@ -76,6 +79,16 @@ public class ChatInputViewsContainer extends FrameLayout implements Theme.Colora
 
 
     public boolean drawInputBackground = true;
+
+    /** [DICTATION] draws the listening / enhancing glow right above the input island's glass. */
+    public interface IslandDrawer {
+        void draw(Canvas canvas, Rect island);
+    }
+
+    public IslandDrawer dictationDrawer; // [DICTATION]
+    public IslandDrawer voiceRimDrawer; // [VOICE-RIM-WAVES] Night: the recording's light pulses along the island's rim
+    public IslandDrawer aiGlowDrawer; // [AI-ALWAYS] subtle Night glint around the island while the AI rewrite runs
+    private InputSnowflakesOverlay inputSnowflakesOverlay;
     public BlurredBackgroundDrawable blurredBackgroundDrawable;
     private BlurredBackgroundDrawable underKeyboardBackgroundDrawable;
     public void setInputIslandBubbleDrawable(BlurredBackgroundDrawable drawable) {
@@ -100,6 +113,9 @@ public class ChatInputViewsContainer extends FrameLayout implements Theme.Colora
         }
         if (underKeyboardBackgroundDrawable != null) {
             underKeyboardBackgroundDrawable.updateColors();
+        }
+        if (inputSnowflakesOverlay != null) {
+            inputSnowflakesOverlay.updateColors();
         }
         invalidate();
     }
@@ -277,8 +293,34 @@ public class ChatInputViewsContainer extends FrameLayout implements Theme.Colora
         tmpRect.offset(0, blurTop + (int) bubbleInputTranlationY);
 
         blurredBackgroundDrawable.setBounds(tmpRect);
-        if (drawInputBackground)
+        if (drawInputBackground) {
             blurredBackgroundDrawable.draw(canvas);
+            if (NexusVisualConfig.isInputPanelSnowflakesEnabled()) {
+                if (inputSnowflakesOverlay == null) {
+                    inputSnowflakesOverlay = new InputSnowflakesOverlay();
+                }
+                inputSnowflakesOverlay.draw(
+                    this,
+                    canvas,
+                    blurredBackgroundDrawable.getPaddedBounds(),
+                    dp(INPUT_BUBBLE_RADIUS),
+                    (inputBubbleBaseAlpha * inputBubbleExtraAlpha) / 255f
+                );
+            } else if (inputSnowflakesOverlay != null) {
+                inputSnowflakesOverlay.pause();
+            }
+        } else if (inputSnowflakesOverlay != null) {
+            inputSnowflakesOverlay.pause();
+        }
+        if (dictationDrawer != null && drawInputBackground) { // [DICTATION] glow above the island's glass, under its content
+            dictationDrawer.draw(canvas, blurredBackgroundDrawable.getPaddedBounds());
+        }
+        if (voiceRimDrawer != null && drawInputBackground) { // [VOICE-RIM-WAVES] the same slot: above the glass, under the content
+            voiceRimDrawer.draw(canvas, blurredBackgroundDrawable.getPaddedBounds());
+        }
+        if (aiGlowDrawer != null && drawInputBackground) { // [AI-ALWAYS]
+            aiGlowDrawer.draw(canvas, blurredBackgroundDrawable.getPaddedBounds());
+        }
 
         if (needDrawInAppKeyboard) {
             underKeyboardBackgroundDrawable.draw(canvas);
@@ -327,9 +369,24 @@ public class ChatInputViewsContainer extends FrameLayout implements Theme.Colora
         invalidate();
     }
 
+    private int inputBubbleBaseAlpha = 255;
+    private float inputBubbleExtraAlpha = 1f;
+
+    /** Extra multiplier for the input island (New Voice preview splits it into separate islands). */
+    public void setInputBubbleExtraAlpha(float extraAlpha) {
+        if (inputBubbleExtraAlpha != extraAlpha) {
+            inputBubbleExtraAlpha = extraAlpha;
+            if (blurredBackgroundDrawable != null) {
+                blurredBackgroundDrawable.setAlpha((int) (inputBubbleBaseAlpha * inputBubbleExtraAlpha));
+            }
+            invalidate();
+        }
+    }
+
     public void setInputBubbleAlpha(int alpha) {
+        inputBubbleBaseAlpha = alpha;
         if (blurredBackgroundDrawable != null) {
-            blurredBackgroundDrawable.setAlpha(alpha);
+            blurredBackgroundDrawable.setAlpha((int) (alpha * inputBubbleExtraAlpha));
         }
 
     }
@@ -349,6 +406,22 @@ public class ChatInputViewsContainer extends FrameLayout implements Theme.Colora
         }
     }
 
+
+    @Override
+    protected void onVisibilityChanged(@NonNull View changedView, int visibility) {
+        super.onVisibilityChanged(changedView, visibility);
+        if (visibility != VISIBLE && inputSnowflakesOverlay != null) {
+            inputSnowflakesOverlay.pause();
+        }
+    }
+
+    @Override
+    protected void onDetachedFromWindow() {
+        super.onDetachedFromWindow();
+        if (inputSnowflakesOverlay != null) {
+            inputSnowflakesOverlay.pause();
+        }
+    }
 
     private boolean captured;
 

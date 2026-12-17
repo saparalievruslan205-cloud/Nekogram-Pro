@@ -1,0 +1,110 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512" role="img" aria-label="Nekogram Pro — Telegram Sky Classic">
+  <defs>
+    <clipPath id="sky-squircleClip">
+      <path d="M 508.0,256.0 L 507.87,323.95 L 507.47,347.8 L 506.81,365.4 L 505.88,379.82 L 504.69,392.23 L 503.22,403.18 L 501.49,413.02 L 499.47,421.97 L 497.18,430.17 L 494.6,437.72 L 491.73,444.7 L 488.57,451.17 L 485.1,457.18 L 481.31,462.76 L 477.2,467.94 L 472.75,472.75 L 467.94,477.2 L 462.76,481.31 L 457.18,485.1 L 451.17,488.57 L 444.7,491.73 L 437.72,494.6 L 430.17,497.18 L 421.97,499.47 L 413.02,501.49 L 403.18,503.22 L 392.23,504.69 L 379.82,505.88 L 365.4,506.81 L 347.8,507.47 L 323.95,507.87 L 256.0,508.0 L 188.05,507.87 L 164.2,507.47 L 146.6,506.81 L 132.18,505.88 L 119.77,504.69 L 108.82,503.22 L 98.98,501.49 L 90.03,499.47 L 81.83,497.18 L 74.28,494.6 L 67.3,491.73 L 60.83,488.57 L 54.82,485.1 L 49.24,481.31 L 44.06,477.2 L 39.25,472.75 L 34.8,467.94 L 30.69,462.76 L 26.9,457.18 L 23.43,451.17 L 20.27,444.7 L 17.4,437.72 L 14.82,430.17 L 12.53,421.97 L 10.51,413.02 L 8.78,403.18 L 7.31,392.23 L 6.12,379.82 L 5.19,365.4 L 4.53,347.8 L 4.13,323.95 L 4.0,256.0 L 4.13,188.05 L 4.53,164.2 L 5.19,146.6 L 6.12,132.18 L 7.31,119.77 L 8.78,108.82 L 10.51,98.98 L 12.53,90.03 L 14.82,81.83 L 17.4,74.28 L 20.27,67.3 L 23.43,60.83 L 26.9,54.82 L 30.69,49.24 L 34.8,44.06 L 39.25,39.25 L 44.06,34.8 L 49.24,30.69 L 54.82,26.9 L 60.83,23.43 L 67.3,20.27 L 74.28,17.4 L 81.83,14.82 L 90.03,12.53 L 98.98,10.51 L 108.82,8.78 L 119.77,7.31 L 132.18,6.12 L 146.6,5.19 L 164.2,4.53 L 188.05,4.13 L 256.0,4.0 L 323.95,4.13 L 347.8,4.53 L 365.4,5.19 L 379.82,6.12 L 392.23,7.31 L 403.18,8.78 L 413.02,10.51 L 421.97,12.53 L 430.17,14.82 L 437.72,17.4 L 444.7,20.27 L 451.17,23.43 L 457.18,26.9 L 462.76,30.69 L 467.94,34.8 L 472.75,39.25 L 477.2,44.06 L 481.31,49.24 L 485.1,54.82 L 488.57,60.83 L 491.73,67.3 L 494.6,74.28 L 497.18,81.83 L 499.47,90.03 L 501.49,98.98 L 503.22,108.82 L 504.69,119.77 L 505.88,132.18 L 506.81,146.6 L 507.47,164.2 L 507.87,188.05 Z"/>
+    </clipPath>
+    <linearGradient id="sky-bgGrad" x1="12%" y1="6%" x2="88%" y2="94%">
+      <stop offset="0%" stop-color="#39BDF5"/>
+      <stop offset="52%" stop-color="#229ED9"/>
+      <stop offset="100%" stop-color="#1577BE"/>
+    </linearGradient>
+    <radialGradient id="sky-bgAura" cx="200" cy="155" r="250" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#9BE7FF" stop-opacity="0.32"/>
+      <stop offset="58%" stop-color="#9BE7FF" stop-opacity="0.09"/>
+      <stop offset="100%" stop-color="#9BE7FF" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="sky-topSheen" cx="256" cy="24" r="240" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.14"/>
+      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="sky-falconStroke" x1="8%" y1="12%" x2="90%" y2="88%">
+      <stop offset="0%" stop-color="#FFFFFF"/>
+      <stop offset="60%" stop-color="#F2FAFF"/>
+      <stop offset="100%" stop-color="#D5F1FF"/>
+    </linearGradient>
+    <filter id="sky-falconGlow" x="-18%" y="-18%" width="136%" height="136%">
+      <feDropShadow dx="0" dy="3.5" stdDeviation="5" flood-color="#0A4B84" flood-opacity="0.3"/>
+    </filter>
+
+  </defs>
+
+  <!-- Squircle App Icon Background -->
+  <g clip-path="url(#sky-squircleClip)">
+    <rect width="512" height="512" fill="url(#sky-bgGrad)"/>
+    <rect width="512" height="512" fill="url(#sky-bgAura)"/>
+    <rect width="512" height="256" fill="url(#sky-topSheen)"/>
+    <!-- Geometric Origami Falcon -->
+    <g id="sky-falcon-emblem" filter="url(#sky-falconGlow)">
+      <!-- Subtle translucent origami facets -->
+      <g id="sky-falcon-facets">
+      <polygon points="301.36,262.38 389.66,193.0 453.64,116.58 337.0,255.9" fill="#D4F0FF" fill-opacity="0.13"/>
+      <polygon points="375.53,204.1 408.28,165.18 407.84,171.28" fill="#FFFFFF" fill-opacity="0.21"/>
+      <polygon points="407.84,171.28 453.64,116.58 443.92,165.18 369.66,216.89" fill="#FFFFFF" fill-opacity="0.34"/>
+      <polygon points="443.92,165.18 466.6,139.26 447.16,192.72 349.96,251.04 369.66,216.89" fill="#D4F0FF" fill-opacity="0.13"/>
+      <polygon points="447.16,192.72 421.24,226.74 346.72,255.9 349.96,251.04" fill="#1469AF" fill-opacity="0.16"/>
+      <polygon points="234.94,338.52 128.02,379.02 168.52,385.5 228.46,353.1" fill="#FFFFFF" fill-opacity="0.21"/>
+      <polygon points="228.46,353.1 168.52,385.5 140.98,402.51 176.62,403.32 221.98,367.68" fill="#D4F0FF" fill-opacity="0.13"/>
+      <polygon points="221.98,367.68 176.62,403.32 171.76,427.62 207.4,408.18 231.96,363.6" fill="#FFFFFF" fill-opacity="0.21"/>
+      <polygon points="231.96,363.6 207.4,408.18 202.54,419.52 228.46,401.7 244.08,358.64" fill="#D4F0FF" fill-opacity="0.13"/>
+      <polygon points="244.08,358.64 228.46,401.7 226.84,408.18 244.66,395.22 257.62,353.1" fill="#1469AF" fill-opacity="0.16"/>
+      <polygon points="253.57,286.16 215.5,322.32 239.8,319.08 275.44,293.16" fill="#D4F0FF" fill-opacity="0.13"/>
+      <polygon points="233.69,274.5 186.34,315.84 222.32,315.84 241.42,282.27" fill="#D4F0FF" fill-opacity="0.13"/>
+      <polygon points="231.88,266.2 165.28,302.88 197.13,306.42 233.58,273.98" fill="#FFFFFF" fill-opacity="0.21"/>
+      <polygon points="230.06,257.91 137.74,285.06 180.14,294.7 231.76,265.68" fill="#FFFFFF" fill-opacity="0.21"/>
+      <polygon points="228.14,249.1 97.24,262.38 142.6,276.96 229.95,257.39" fill="#FFFFFF" fill-opacity="0.21"/>
+      <polygon points="226.32,240.8 68.08,225.12 110.2,247.8 227.91,248.06" fill="#FFFFFF" fill-opacity="0.34"/>
+      <polygon points="224.51,232.51 47.02,176.52 92.38,208.92 226.09,239.76" fill="#FFFFFF" fill-opacity="0.34"/>
+      <polygon points="97.24,145.74 45.4,124.68 84.28,171.66 224.28,231.47 223.6,228.36" fill="#FFFFFF" fill-opacity="0.34"/>
+      <polygon points="69.7,93.9 183.1,179.76 223.6,228.36 97.24,145.74" fill="#FFFFFF" fill-opacity="0.34"/>
+      <polygon points="252.63,309.75 234.94,338.52 221.98,367.68 257.62,353.1 286.78,299.64" fill="#D4F0FF" fill-opacity="0.13"/>
+      <polygon points="286.78,299.64 298.12,294.78 298.12,317.46 257.62,353.1" fill="#FFFFFF" fill-opacity="0.21"/>
+      <polygon points="298.12,317.46 327.28,315.03 314.32,332.04 257.62,353.1" fill="#FFFFFF" fill-opacity="0.34"/>
+      <polygon points="183.1,179.76 228.46,204.06 298.12,294.78 275.44,293.16 223.6,228.36" fill="#FFFFFF" fill-opacity="0.34"/>
+      <polygon points="223.6,228.36 275.44,293.16 234.94,280.2" fill="#FFFFFF" fill-opacity="0.21"/>
+      <polygon points="288.4,265.62 335.38,259.95 358.06,268.86 364.54,281.01 349.96,294.78 345.1,299.64 327.28,315.03 298.12,317.46 298.12,294.78 288.4,265.62" fill="#FFFFFF" fill-opacity="0.34"/>
+      <polygon points="288.4,265.62 320.8,280.2 309.46,307.74 333.76,294.78" fill="#D4F0FF" fill-opacity="0.13"/>
+      <polygon points="364.54,281.01 375.88,290.73 369.4,308.55 363.73,296.4 349.96,294.78" fill="#FFFFFF" fill-opacity="0.34"/>
+      <polygon points="349.96,294.78 363.73,301.26 345.1,299.64" fill="#1469AF" fill-opacity="0.16"/>
+      </g>
+      <!-- Precision geometric linework -->
+      <g id="sky-falcon-strokes">
+      <path d="M 301.36,262.38 L 389.66,193.0" fill="none" stroke="url(#sky-falconStroke)" stroke-width="6.0" stroke-linecap="round" stroke-linejoin="round"/>
+      <path d="M 375.53,204.1 L 408.28,165.18 L 407.84,171.28 L 453.64,116.58 L 443.92,165.18 L 466.6,139.26 L 447.16,192.72 L 421.24,226.74 L 346.72,255.9" fill="none" stroke="url(#sky-falconStroke)" stroke-width="6.0" stroke-linecap="round" stroke-linejoin="round"/>
+      <path d="M 453.64,116.58 L 337.0,255.9" fill="none" stroke="url(#sky-falconStroke)" stroke-width="4.3" stroke-linecap="round" stroke-linejoin="round"/>
+      <path d="M 443.92,165.18 L 369.66,216.89" fill="none" stroke="url(#sky-falconStroke)" stroke-width="4.3" stroke-linecap="round" stroke-linejoin="round"/>
+      <path d="M 447.16,192.72 L 349.96,251.04" fill="none" stroke="url(#sky-falconStroke)" stroke-width="4.3" stroke-linecap="round" stroke-linejoin="round"/>
+      <path d="M 234.94,338.52 L 128.02,379.02 L 168.52,385.5 L 140.98,402.51 L 176.62,403.32 L 171.76,427.62 L 207.4,408.18 L 202.54,419.52 L 228.46,401.7 L 226.84,408.18 L 244.66,395.22 L 257.62,353.1" fill="none" stroke="url(#sky-falconStroke)" stroke-width="6.0" stroke-linecap="round" stroke-linejoin="round"/>
+      <path d="M 168.52,385.5 L 228.46,353.1" fill="none" stroke="url(#sky-falconStroke)" stroke-width="4.3" stroke-linecap="round" stroke-linejoin="round"/>
+      <path d="M 176.62,403.32 L 221.98,367.68" fill="none" stroke="url(#sky-falconStroke)" stroke-width="4.3" stroke-linecap="round" stroke-linejoin="round"/>
+      <path d="M 207.4,408.18 L 231.96,363.6" fill="none" stroke="url(#sky-falconStroke)" stroke-width="4.3" stroke-linecap="round" stroke-linejoin="round"/>
+      <path d="M 228.46,401.7 L 244.08,358.64" fill="none" stroke="url(#sky-falconStroke)" stroke-width="4.3" stroke-linecap="round" stroke-linejoin="round"/>
+      <path d="M 69.7,93.9 L 183.1,179.76 L 223.6,228.36 L 97.24,145.74 Z" fill="none" stroke="url(#sky-falconStroke)" stroke-width="6.0" stroke-linecap="round" stroke-linejoin="round"/>
+      <path d="M 97.24,145.74 L 45.4,124.68 L 84.28,171.66 L 224.28,231.47" fill="none" stroke="url(#sky-falconStroke)" stroke-width="6.0" stroke-linecap="round" stroke-linejoin="round"/>
+      <path d="M 224.51,232.51 L 47.02,176.52 L 92.38,208.92 L 226.09,239.76" fill="none" stroke="url(#sky-falconStroke)" stroke-width="6.0" stroke-linecap="round" stroke-linejoin="round"/>
+      <path d="M 226.32,240.8 L 68.08,225.12 L 110.2,247.8 L 227.91,248.06" fill="none" stroke="url(#sky-falconStroke)" stroke-width="6.0" stroke-linecap="round" stroke-linejoin="round"/>
+      <path d="M 228.14,249.1 L 97.24,262.38 L 142.6,276.96 L 229.95,257.39" fill="none" stroke="url(#sky-falconStroke)" stroke-width="6.0" stroke-linecap="round" stroke-linejoin="round"/>
+      <path d="M 230.06,257.91 L 137.74,285.06 L 180.14,294.7" fill="none" stroke="url(#sky-falconStroke)" stroke-width="6.0" stroke-linecap="round" stroke-linejoin="round"/>
+      <path d="M 231.88,266.2 L 165.28,302.88 L 197.13,306.42" fill="none" stroke="url(#sky-falconStroke)" stroke-width="6.0" stroke-linecap="round" stroke-linejoin="round"/>
+      <path d="M 233.69,274.5 L 186.34,315.84 L 222.32,315.84" fill="none" stroke="url(#sky-falconStroke)" stroke-width="6.0" stroke-linecap="round" stroke-linejoin="round"/>
+      <path d="M 241.42,282.27 L 222.32,315.84" fill="none" stroke="url(#sky-falconStroke)" stroke-width="4.3" stroke-linecap="round" stroke-linejoin="round"/>
+      <path d="M 253.57,286.16 L 215.5,322.32 L 239.8,319.08 L 275.44,293.16" fill="none" stroke="url(#sky-falconStroke)" stroke-width="6.0" stroke-linecap="round" stroke-linejoin="round"/>
+      <path d="M 183.1,179.76 L 228.46,204.06 L 298.12,294.78 L 298.12,317.46 L 257.62,353.1" fill="none" stroke="url(#sky-falconStroke)" stroke-width="6.0" stroke-linecap="round" stroke-linejoin="round"/>
+      <path d="M 223.6,228.36 L 275.44,293.16 L 234.94,280.2 Z" fill="none" stroke="url(#sky-falconStroke)" stroke-width="6.0" stroke-linecap="round" stroke-linejoin="round"/>
+      <path d="M 252.63,309.75 L 234.94,338.52 L 221.98,367.68 L 257.62,353.1 L 314.32,332.04 L 327.28,315.03 L 345.1,299.64" fill="none" stroke="url(#sky-falconStroke)" stroke-width="6.0" stroke-linecap="round" stroke-linejoin="round"/>
+      <path d="M 298.12,317.46 L 327.28,315.03" fill="none" stroke="url(#sky-falconStroke)" stroke-width="4.3" stroke-linecap="round" stroke-linejoin="round"/>
+      <path d="M 234.94,338.52 L 286.78,299.64 L 257.62,353.1" fill="none" stroke="url(#sky-falconStroke)" stroke-width="4.3" stroke-linecap="round" stroke-linejoin="round"/>
+      <path d="M 288.4,265.62 L 335.38,259.95 L 358.06,268.86 L 364.54,281.01 L 375.88,290.73 L 369.4,308.55 L 363.73,296.4 L 349.96,294.78" fill="none" stroke="url(#sky-falconStroke)" stroke-width="6.0" stroke-linecap="round" stroke-linejoin="round"/>
+      <path d="M 364.54,281.01 L 349.96,294.78 L 363.73,301.26 L 345.1,299.64" fill="none" stroke="url(#sky-falconStroke)" stroke-width="4.5" stroke-linecap="round" stroke-linejoin="round"/>
+      <path d="M 288.4,265.62 L 320.8,280.2 L 309.46,307.74 L 333.76,294.78" fill="none" stroke="url(#sky-falconStroke)" stroke-width="6.0" stroke-linecap="round" stroke-linejoin="round"/>
+      <path d="M 326.47,273.72 L 360.49,281.82" fill="none" stroke="url(#sky-falconStroke)" stroke-width="4.5" stroke-linecap="round" stroke-linejoin="round"/>
+      </g>
+      <!-- Fierce Falcon Eye -->
+      <g id="sky-falcon-eye">
+        <polygon points="336.19,276.15 354.01,281.01 343.48,287.49 337.81,283.44" fill="#0F5998" stroke="url(#sky-falconStroke)" stroke-width="3.5" stroke-linejoin="round"/>
+        <circle cx="345.16" cy="281.15" r="2.2" fill="#FFFFFF"/>
+      </g>
+    </g>
+    <!-- Crisp glass inner rim highlight -->
+    <path d="M 505.5,256.0 L 505.37,323.27 L 504.98,346.89 L 504.32,364.31 L 503.4,378.6 L 502.22,390.87 L 500.77,401.72 L 499.05,411.46 L 497.06,420.32 L 494.79,428.44 L 492.24,435.91 L 489.4,442.83 L 486.26,449.24 L 482.83,455.18 L 479.08,460.71 L 475.01,465.84 L 470.6,470.6 L 465.84,475.01 L 460.71,479.08 L 455.18,482.83 L 449.24,486.26 L 442.83,489.4 L 435.91,492.24 L 428.44,494.79 L 420.32,497.06 L 411.46,499.05 L 401.72,500.77 L 390.87,502.22 L 378.6,503.4 L 364.31,504.32 L 346.89,504.98 L 323.27,505.37 L 256.0,505.5 L 188.73,505.37 L 165.11,504.98 L 147.69,504.32 L 133.4,503.4 L 121.13,502.22 L 110.28,500.77 L 100.54,499.05 L 91.68,497.06 L 83.56,494.79 L 76.09,492.24 L 69.17,489.4 L 62.76,486.26 L 56.82,482.83 L 51.29,479.08 L 46.16,475.01 L 41.4,470.6 L 36.99,465.84 L 32.92,460.71 L 29.17,455.18 L 25.74,449.24 L 22.6,442.83 L 19.76,435.91 L 17.21,428.44 L 14.94,420.32 L 12.95,411.46 L 11.23,401.72 L 9.78,390.87 L 8.6,378.6 L 7.68,364.31 L 7.02,346.89 L 6.63,323.27 L 6.5,256.0 L 6.63,188.73 L 7.02,165.11 L 7.68,147.69 L 8.6,133.4 L 9.78,121.13 L 11.23,110.28 L 12.95,100.54 L 14.94,91.68 L 17.21,83.56 L 19.76,76.09 L 22.6,69.17 L 25.74,62.76 L 29.17,56.82 L 32.92,51.29 L 36.99,46.16 L 41.4,41.4 L 46.16,36.99 L 51.29,32.92 L 56.82,29.17 L 62.76,25.74 L 69.17,22.6 L 76.09,19.76 L 83.56,17.21 L 91.68,14.94 L 100.54,12.95 L 110.28,11.23 L 121.13,9.78 L 133.4,8.6 L 147.69,7.68 L 165.11,7.02 L 188.73,6.63 L 256.0,6.5 L 323.27,6.63 L 346.89,7.02 L 364.31,7.68 L 378.6,8.6 L 390.87,9.78 L 401.72,11.23 L 411.46,12.95 L 420.32,14.94 L 428.44,17.21 L 435.91,19.76 L 442.83,22.6 L 449.24,25.74 L 455.18,29.17 L 460.71,32.92 L 465.84,36.99 L 470.6,41.4 L 475.01,46.16 L 479.08,51.29 L 482.83,56.82 L 486.26,62.76 L 489.4,69.17 L 492.24,76.09 L 494.79,83.56 L 497.06,91.68 L 499.05,100.54 L 500.77,110.28 L 502.22,121.13 L 503.4,133.4 L 504.32,147.69 L 504.98,165.11 L 505.37,188.73 Z" fill="none" stroke="#FFFFFF" stroke-width="2.2" stroke-opacity="0.28"/>
+  </g>
+</svg>

@@ -23,8 +23,12 @@ import androidx.core.graphics.ColorUtils;
 
 import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.SharedConfig;
-import org.telegram.ui.Components.MotionBackgroundDrawable;
+import org.telegram.utils.wallpaper.drawable.MotionBackgroundDrawable;
 import org.telegram.ui.Components.blur3.utils.NinePatchBuilder;
+
+import tw.nekomimi.nekogram.nexus.bubbles.NexusBubbleConfig;
+import tw.nekomimi.nekogram.nexus.bubbles.NexusBubbleRenderer;
+import tw.nekomimi.nekogram.nexus.bubbles.NexusBubbleStyle;
 
 import java.nio.ByteBuffer;
 import java.util.Arrays;
@@ -108,6 +112,11 @@ public class MessageDrawable extends Drawable {
 
     public MessageDrawable(int type, boolean out, boolean selected) {
         this(type, out, selected, null);
+    }
+
+    /** TYPE_MEDIA bubbles have no tail inset: the body spans the bounds minus the padding on both sides */
+    public boolean isMediaType() {
+        return currentType == TYPE_MEDIA;
     }
 
     public MessageDrawable(int type, boolean out, boolean selected, Theme.ResourcesProvider resourcesProvider) {
@@ -260,7 +269,6 @@ public class MessageDrawable extends Drawable {
                     if (currentType != TYPE_PREVIEW) {
                         motionBackground[num].setPostInvalidateParent(true);
                     }
-                    motionBackground[num].setRoundRadius(dp(1));
                 }
                 motionBackground[num].setColors(color, gradientColor1, gradientColor2, gradientColor3, crosfadeFromBitmap);
                 crosfadeFromBitmapShader.setLocalMatrix(matrix);
@@ -280,7 +288,6 @@ public class MessageDrawable extends Drawable {
                     if (currentType != TYPE_PREVIEW) {
                         motionBackground[num].setPostInvalidateParent(true);
                     }
-                    motionBackground[num].setRoundRadius(dp(1));
                 }
                 motionBackground[num].setColors(color, gradientColor1, gradientColor2, gradientColor3);
                 gradientShader = motionBackground[num].getBitmapShader();
@@ -475,6 +482,9 @@ public class MessageDrawable extends Drawable {
         if (isCrossfadeBackground || isCompact()) {
             return null;
         }
+        if (currentType != TYPE_PREVIEW && overrideColor == null && NexusBubbleConfig.isEnabled() && NexusBubbleConfig.getActiveStyle(isOut) != null) {
+            return null;
+        }
         if (gradientShader == null && !isSelected && crossfadeFromDrawable == null) {
             return null;
         }
@@ -586,6 +596,29 @@ public class MessageDrawable extends Drawable {
     public void draw(Canvas canvas, Paint paintToUse) {
         if (!isOut && isCompact() && !renderingBackgroundCache) {
             return;
+        }
+        if (paintToUse == null && !renderingBackgroundCache && currentType != TYPE_PREVIEW && overrideColor == null && NexusBubbleConfig.isEnabled()) {
+            NexusBubbleStyle nexusStyle = NexusBubbleConfig.getActiveStyle(isOut);
+            if (nexusStyle != null) {
+                NexusBubbleRenderer.drawBubble(
+                        canvas,
+                        getBounds(),
+                        isOut,
+                        currentType == TYPE_MEDIA,
+                        isTopNear,
+                        isBottomNear,
+                        botButtonsBottom,
+                        isSelected,
+                        alpha,
+                        currentColor,
+                        paint,
+                        gradientShader,
+                        matrix,
+                        topY,
+                        nexusStyle
+                );
+                return;
+            }
         }
         Rect bounds = getBounds();
         if (paintToUse == null && paint.getStyle() == Paint.Style.FILL && gradientShader == null && overrideRoundRadius == 0 && overrideRounding <= 0) {

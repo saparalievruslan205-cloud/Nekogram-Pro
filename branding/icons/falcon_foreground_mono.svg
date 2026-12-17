@@ -1,0 +1,35 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512" role="img" aria-label="Nekogram Pro — Adaptive Monochrome Foreground">
+  <!-- Transparent foreground sized for Android Adaptive Icon safe zone (108dp viewport equivalent) -->
+  <g id="falcon-foreground">
+    <path d="M 292.96,260.68 L 364.91,204.15" fill="none" stroke="#FFFFFF" stroke-width="6.6" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M 353.4,213.19 L 380.08,181.48 L 379.72,186.45 L 417.04,141.88 L 409.12,181.48 L 427.6,160.36 L 411.76,203.92 L 390.64,231.64 L 329.92,255.4" fill="none" stroke="#FFFFFF" stroke-width="6.6" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M 417.04,141.88 L 322.0,255.4" fill="none" stroke="#FFFFFF" stroke-width="4.8" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M 409.12,181.48 L 348.61,223.61" fill="none" stroke="#FFFFFF" stroke-width="4.8" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M 411.76,203.92 L 332.56,251.44" fill="none" stroke="#FFFFFF" stroke-width="4.8" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M 238.84,322.72 L 151.72,355.72 L 184.72,361.0 L 162.28,374.86 L 191.32,375.52 L 187.36,395.32 L 216.4,379.48 L 212.44,388.72 L 233.56,374.2 L 232.24,379.48 L 246.76,368.92 L 257.32,334.6" fill="none" stroke="#FFFFFF" stroke-width="6.6" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M 184.72,361.0 L 233.56,334.6" fill="none" stroke="#FFFFFF" stroke-width="4.8" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M 191.32,375.52 L 228.28,346.48" fill="none" stroke="#FFFFFF" stroke-width="4.8" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M 216.4,379.48 L 236.41,343.15" fill="none" stroke="#FFFFFF" stroke-width="4.8" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M 233.56,374.2 L 246.28,339.11" fill="none" stroke="#FFFFFF" stroke-width="4.8" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M 104.2,123.4 L 196.6,193.36 L 229.6,232.96 L 126.64,165.64 Z" fill="none" stroke="#FFFFFF" stroke-width="6.6" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M 126.64,165.64 L 84.4,148.48 L 116.08,186.76 L 230.15,235.49" fill="none" stroke="#FFFFFF" stroke-width="6.6" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M 230.34,236.34 L 85.72,190.72 L 122.68,217.12 L 231.63,242.25" fill="none" stroke="#FFFFFF" stroke-width="6.6" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M 231.82,243.1 L 102.88,230.32 L 137.2,248.8 L 233.11,249.01" fill="none" stroke="#FFFFFF" stroke-width="6.6" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M 233.3,249.86 L 126.64,260.68 L 163.6,272.56 L 234.77,256.61" fill="none" stroke="#FFFFFF" stroke-width="6.6" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M 234.87,257.04 L 159.64,279.16 L 194.19,287.01" fill="none" stroke="#FFFFFF" stroke-width="6.6" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M 236.35,263.8 L 182.08,293.68 L 208.03,296.56" fill="none" stroke="#FFFFFF" stroke-width="6.6" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M 237.82,270.55 L 199.24,304.24 L 228.56,304.24" fill="none" stroke="#FFFFFF" stroke-width="6.6" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M 244.12,276.89 L 228.56,304.24" fill="none" stroke="#FFFFFF" stroke-width="4.8" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M 254.02,280.06 L 223.0,309.52 L 242.8,306.88 L 271.84,285.76" fill="none" stroke="#FFFFFF" stroke-width="6.6" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M 196.6,193.36 L 233.56,213.16 L 290.32,287.08 L 290.32,305.56 L 257.32,334.6" fill="none" stroke="#FFFFFF" stroke-width="6.6" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M 229.6,232.96 L 271.84,285.76 L 238.84,275.2 Z" fill="none" stroke="#FFFFFF" stroke-width="6.6" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M 253.25,299.28 L 238.84,322.72 L 228.28,346.48 L 257.32,334.6 L 303.52,317.44 L 314.08,303.58 L 328.6,291.04" fill="none" stroke="#FFFFFF" stroke-width="6.6" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M 290.32,305.56 L 314.08,303.58" fill="none" stroke="#FFFFFF" stroke-width="4.8" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M 238.84,322.72 L 281.08,291.04 L 257.32,334.6" fill="none" stroke="#FFFFFF" stroke-width="4.8" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M 282.4,263.32 L 320.68,258.7 L 339.16,265.96 L 344.44,275.86 L 353.68,283.78 L 348.4,298.3 L 343.78,288.4 L 332.56,287.08" fill="none" stroke="#FFFFFF" stroke-width="6.6" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M 344.44,275.86 L 332.56,287.08 L 343.78,292.36 L 328.6,291.04" fill="none" stroke="#FFFFFF" stroke-width="5.0" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M 282.4,263.32 L 308.8,275.2 L 299.56,297.64 L 319.36,287.08" fill="none" stroke="#FFFFFF" stroke-width="6.6" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M 313.42,269.92 L 341.14,276.52" fill="none" stroke="#FFFFFF" stroke-width="5.0" stroke-linecap="round" stroke-linejoin="round"/>
+    <polygon points="321.34,271.9 335.86,275.86 327.28,281.14 322.66,277.84" fill="#FFFFFF"/>
+  </g>
+</svg>

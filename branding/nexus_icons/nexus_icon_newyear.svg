@@ -1,0 +1,125 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512" role="img" aria-label="NexusGram — Nexus Winter (New Year)">
+  <defs>
+    <clipPath id="newyear-squircleClip">
+      <path d="M 508.00,256.00 L 507.87,323.95 L 507.47,347.80 L 506.81,365.40 L 505.88,379.82 L 504.69,392.23 L 503.22,403.18 L 501.49,413.02 L 499.47,421.97 L 497.18,430.17 L 494.60,437.72 L 491.73,444.70 L 488.57,451.17 L 485.10,457.18 L 481.31,462.76 L 477.20,467.94 L 472.75,472.75 L 467.94,477.20 L 462.76,481.31 L 457.18,485.10 L 451.17,488.57 L 444.70,491.73 L 437.72,494.60 L 430.17,497.18 L 421.97,499.47 L 413.02,501.49 L 403.18,503.22 L 392.23,504.69 L 379.82,505.88 L 365.40,506.81 L 347.80,507.47 L 323.95,507.87 L 256.00,508.00 L 188.05,507.87 L 164.20,507.47 L 146.60,506.81 L 132.18,505.88 L 119.77,504.69 L 108.82,503.22 L 98.98,501.49 L 90.03,499.47 L 81.83,497.18 L 74.28,494.60 L 67.30,491.73 L 60.83,488.57 L 54.82,485.10 L 49.24,481.31 L 44.06,477.20 L 39.25,472.75 L 34.80,467.94 L 30.69,462.76 L 26.90,457.18 L 23.43,451.17 L 20.27,444.70 L 17.40,437.72 L 14.82,430.17 L 12.53,421.97 L 10.51,413.02 L 8.78,403.18 L 7.31,392.23 L 6.12,379.82 L 5.19,365.40 L 4.53,347.80 L 4.13,323.95 L 4.00,256.00 L 4.13,188.05 L 4.53,164.20 L 5.19,146.60 L 6.12,132.18 L 7.31,119.77 L 8.78,108.82 L 10.51,98.98 L 12.53,90.03 L 14.82,81.83 L 17.40,74.28 L 20.27,67.30 L 23.43,60.83 L 26.90,54.82 L 30.69,49.24 L 34.80,44.06 L 39.25,39.25 L 44.06,34.80 L 49.24,30.69 L 54.82,26.90 L 60.83,23.43 L 67.30,20.27 L 74.28,17.40 L 81.83,14.82 L 90.03,12.53 L 98.98,10.51 L 108.82,8.78 L 119.77,7.31 L 132.18,6.12 L 146.60,5.19 L 164.20,4.53 L 188.05,4.13 L 256.00,4.00 L 323.95,4.13 L 347.80,4.53 L 365.40,5.19 L 379.82,6.12 L 392.23,7.31 L 403.18,8.78 L 413.02,10.51 L 421.97,12.53 L 430.17,14.82 L 437.72,17.40 L 444.70,20.27 L 451.17,23.43 L 457.18,26.90 L 462.76,30.69 L 467.94,34.80 L 472.75,39.25 L 477.20,44.06 L 481.31,49.24 L 485.10,54.82 L 488.57,60.83 L 491.73,67.30 L 494.60,74.28 L 497.18,81.83 L 499.47,90.03 L 501.49,98.98 L 503.22,108.82 L 504.69,119.77 L 505.88,132.18 L 506.81,146.60 L 507.47,164.20 L 507.87,188.05 Z"/>
+    </clipPath>
+    <linearGradient id="newyear-bgGrad" x1="11%" y1="6%" x2="89%" y2="94%">
+      <stop offset="0%" stop-color="#091B38"/>
+      <stop offset="50%" stop-color="#123564"/>
+      <stop offset="100%" stop-color="#0A2246"/>
+    </linearGradient>
+    <radialGradient id="newyear-bgAura1" cx="360.3" cy="123.3" r="246.5" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#2DD4BF" stop-opacity="0.28"/>
+      <stop offset="58%" stop-color="#2DD4BF" stop-opacity="0.08"/>
+      <stop offset="100%" stop-color="#2DD4BF" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="newyear-bgAura2" cx="142.2" cy="379.3" r="227.6" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#60A5FA" stop-opacity="0.24"/>
+      <stop offset="100%" stop-color="#60A5FA" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="newyear-pillarGrad" x1="54" y1="35" x2="54" y2="73" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF"/>
+      <stop offset="100%" stop-color="#D0F0FF"/>
+    </linearGradient>
+    <linearGradient id="newyear-bridgeGrad" x1="37" y1="36" x2="71" y2="72" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF"/>
+      <stop offset="55%" stop-color="#E6F7FF"/>
+      <stop offset="100%" stop-color="#BAE6FD"/>
+    </linearGradient>
+    <linearGradient id="newyear-hatRed" x1="57" y1="21" x2="78" y2="37" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FF4D4F"/>
+      <stop offset="55%" stop-color="#E11D48"/>
+      <stop offset="100%" stop-color="#9F1239"/>
+    </linearGradient>
+    <linearGradient id="newyear-hatFur" x1="65" y1="32" x2="65" y2="41" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF"/>
+      <stop offset="100%" stop-color="#DBEAFE"/>
+    </linearGradient>
+  </defs>
+
+  <g clip-path="url(#newyear-squircleClip)">
+    <rect width="512" height="512" fill="url(#newyear-bgGrad)"/>
+    <rect width="512" height="512" fill="url(#newyear-bgAura1)"/>
+    <rect width="512" height="512" fill="url(#newyear-bgAura2)"/>
+
+    <!-- NexusGram Emblem (108x108 Adaptive Safe Zone scaled to 512x512) -->
+    <g transform="scale(4.740741)">
+      <!-- Rich winter snowfall: 7 crisp 6-pointed snowflakes + falling snow dots -->
+      <g id="newyear-winter-accents">
+        <!-- Large snowflake top-left -->
+        <path d="M 24.10,27.00 L 31.90,31.50 M 28.00,24.75 L 28.00,33.75 M 31.90,27.00 L 24.10,31.50" fill="none" stroke="#FFFFFF" stroke-opacity="0.92" stroke-width="1.35" stroke-linecap="round"/>
+        <!-- Medium snowflake mid-left -->
+        <path d="M 19.65,48.10 L 25.35,51.40 M 22.50,46.45 L 22.50,53.05 M 25.35,48.10 L 19.65,51.40" fill="none" stroke="#E0F7FF" stroke-opacity="0.86" stroke-width="1.15" stroke-linecap="round"/>
+        <!-- Large snowflake bottom-left -->
+        <path d="M 25.95,73.15 L 33.05,77.25 M 29.50,71.10 L 29.50,79.30 M 33.05,73.15 L 25.95,77.25" fill="none" stroke="#FFFFFF" stroke-opacity="0.90" stroke-width="1.3" stroke-linecap="round"/>
+        <!-- Medium snowflake bottom-center -->
+        <path d="M 50.80,82.15 L 56.20,85.25 M 53.50,80.60 L 53.50,86.80 M 56.20,82.15 L 50.80,85.25" fill="none" stroke="#E0F7FF" stroke-opacity="0.88" stroke-width="1.15" stroke-linecap="round"/>
+        <!-- Large snowflake bottom-right -->
+        <path d="M 74.95,73.45 L 82.05,77.55 M 78.50,71.40 L 78.50,79.60 M 82.05,73.45 L 74.95,77.55" fill="none" stroke="#FFFFFF" stroke-opacity="0.92" stroke-width="1.3" stroke-linecap="round"/>
+        <!-- Medium snowflake mid-right -->
+        <path d="M 81.90,57.85 L 87.10,60.85 M 84.50,56.35 L 84.50,62.35 M 87.10,57.85 L 81.90,60.85" fill="none" stroke="#E0F7FF" stroke-opacity="0.86" stroke-width="1.15" stroke-linecap="round"/>
+        <!-- Medium snowflake top-center -->
+        <path d="M 43.90,22.35 L 49.10,25.35 M 46.50,20.85 L 46.50,26.85 M 49.10,22.35 L 43.90,25.35" fill="none" stroke="#FFFFFF" stroke-opacity="0.88" stroke-width="1.15" stroke-linecap="round"/>
+        <!-- Falling snow dots -->
+        <path d="M 35.6,21.5 A 1.4,1.4 0 1,0 38.4,21.5 A 1.4,1.4 0 1,0 35.6,21.5 Z" fill="#FFFFFF" fill-opacity="0.85"/>
+        <path d="M 19.6,37.5 A 1.3,1.3 0 1,0 22.2,37.5 A 1.3,1.3 0 1,0 19.6,37.5 Z" fill="#E0F7FF" fill-opacity="0.78"/>
+        <path d="M 20.8,64.2 A 1.5,1.5 0 1,0 23.8,64.2 A 1.5,1.5 0 1,0 20.8,64.2 Z" fill="#FFFFFF" fill-opacity="0.82"/>
+        <path d="M 39.2,82.5 A 1.35,1.35 0 1,0 41.9,82.5 A 1.35,1.35 0 1,0 39.2,82.5 Z" fill="#E0F7FF" fill-opacity="0.80"/>
+        <path d="M 65.5,83.6 A 1.4,1.4 0 1,0 68.3,83.6 A 1.4,1.4 0 1,0 65.5,83.6 Z" fill="#FFFFFF" fill-opacity="0.82"/>
+        <path d="M 84.5,43.0 A 1.3,1.3 0 1,0 87.1,43.0 A 1.3,1.3 0 1,0 84.5,43.0 Z" fill="#E0F7FF" fill-opacity="0.78"/>
+        <path d="M 81.8,68.8 A 1.25,1.25 0 1,0 84.3,68.8 A 1.25,1.25 0 1,0 81.8,68.8 Z" fill="#FFFFFF" fill-opacity="0.76"/>
+        <path d="M 52.8,29.5 A 1.15,1.15 0 1,0 55.1,29.5 A 1.15,1.15 0 1,0 52.8,29.5 Z" fill="#E0F7FF" fill-opacity="0.74"/>
+        <path d="M 26.8,41.2 A 1.1,1.1 0 1,0 29.0,41.2 A 1.1,1.1 0 1,0 26.8,41.2 Z" fill="#FFFFFF" fill-opacity="0.72"/>
+        <path d="M 75.8,42.5 A 1.1,1.1 0 1,0 78.0,42.5 A 1.1,1.1 0 1,0 75.8,42.5 Z" fill="#FFFFFF" fill-opacity="0.72"/>
+      </g>
+      <!-- Elevation shadow -->
+      <g transform="translate(0, 1.4)" fill="#051024" fill-opacity="0.42">
+        <path d="M 36.00,39.25 A 4.25,4.25 0 0,1 44.50,39.25 L 44.50,68.75 A 4.25,4.25 0 0,1 36.00,68.75 Z"/>
+        <path d="M 63.50,39.25 A 4.25,4.25 0 0,1 72.00,39.25 L 72.00,68.75 A 4.25,4.25 0 0,1 63.50,68.75 Z"/>
+        <path d="M 43.359,36.352 L 70.859,65.852 A 4.25,4.25 0 0,1 64.641,71.648 L 37.141,42.148 A 4.25,4.25 0 0,1 43.359,36.352 Z"/>
+      </g>
+      <!-- Soft luminous halo -->
+      <g fill="none" stroke="#BAE6FD" stroke-opacity="0.22" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M 36.00,39.25 A 4.25,4.25 0 0,1 44.50,39.25 L 44.50,68.75 A 4.25,4.25 0 0,1 36.00,68.75 Z" stroke-width="3.2"/>
+        <path d="M 63.50,39.25 A 4.25,4.25 0 0,1 72.00,39.25 L 72.00,68.75 A 4.25,4.25 0 0,1 63.50,68.75 Z" stroke-width="3.2"/>
+        <path d="M 43.359,36.352 L 70.859,65.852 A 4.25,4.25 0 0,1 64.641,71.648 L 37.141,42.148 A 4.25,4.25 0 0,1 43.359,36.352 Z" stroke-width="3.6"/>
+      </g>
+      <!-- Orbital connection arcs -->
+      <g fill="none" stroke="#BAE6FD" stroke-opacity="0.74" stroke-width="2.5" stroke-linecap="round">
+        <path d="M 31.473,38.227 A 27.50,27.50 0 0,1 79.842,44.594"/>
+        <path d="M 76.527,69.773 A 27.50,27.50 0 0,1 28.158,63.406"/>
+      </g>
+      <!-- Orbital satellite nodes -->
+      <g fill="#FDE68A">
+        <path d="M 78.682,50.173 A 2.550,2.550 0 1,0 83.782,50.173 A 2.550,2.550 0 1,0 78.682,50.173 Z"/>
+        <path d="M 24.218,57.827 A 2.550,2.550 0 1,0 29.318,57.827 A 2.550,2.550 0 1,0 24.218,57.827 Z"/>
+      </g>
+      <!-- Geometric Nexus Pillars -->
+      <path d="M 36.00,39.25 A 4.25,4.25 0 0,1 44.50,39.25 L 44.50,68.75 A 4.25,4.25 0 0,1 36.00,68.75 Z" fill="url(#newyear-pillarGrad)"/>
+      <path d="M 63.50,39.25 A 4.25,4.25 0 0,1 72.00,39.25 L 72.00,68.75 A 4.25,4.25 0 0,1 63.50,68.75 Z" fill="url(#newyear-pillarGrad)"/>
+      <!-- Bridge fold shadow -->
+      <path d="M 44.200,36.668 L 71.700,66.168 A 5.40,5.40 0 0,1 63.800,73.532 L 36.300,44.032 A 5.40,5.40 0 0,1 44.200,36.668 Z" fill="#071B36" fill-opacity="0.32"/>
+      <!-- Diagonal Nexus Signal Bridge -->
+      <path d="M 43.359,36.352 L 70.859,65.852 A 4.25,4.25 0 0,1 64.641,71.648 L 37.141,42.148 A 4.25,4.25 0 0,1 43.359,36.352 Z" fill="url(#newyear-bridgeGrad)"/>
+      <!-- Central Nexus Convergence Core -->
+      <path d="M 54.000,49.300 L 55.308,52.692 L 58.700,54.000 L 55.308,55.308 L 54.000,58.700 L 52.692,55.308 L 49.300,54.000 L 52.692,52.692 Z" fill="#FCD34D" fill-opacity="0.96"/>
+      <!-- Festive Red Santa Hat perched on the top-right pillar -->
+      <g id="newyear-santa-hat">
+        <!-- Soft drop shadow onto pillar -->
+        <path d="M 55.5,35.8 C 61.5,33.2 69.5,34.4 75.5,37.8 C 76.2,39.2 75.0,40.4 73.6,39.9 C 68.4,37.4 61.6,36.5 56.2,38.4 C 54.8,38.8 54.4,36.6 55.5,35.8 Z" fill="#071B36" fill-opacity="0.38"/>
+        <!-- Crimson Santa hat body -->
+        <path d="M 57.0,35.2 C 57.6,25.0 64.2,20.2 71.4,21.5 C 76.0,22.4 78.8,25.8 78.6,30.2 L 75.2,30.2 C 74.2,27.4 71.8,26.4 69.2,27.0 C 71.8,29.2 73.6,32.4 74.0,36.8 Z" fill="url(#newyear-hatRed)"/>
+        <!-- Subtle glossy hat highlight -->
+        <path d="M 59.5,33.2 C 60.4,26.4 64.6,22.8 70.0,23.2 C 66.2,24.4 62.6,27.6 61.6,33.4 Z" fill="#FF99A0" fill-opacity="0.36"/>
+        <!-- Fluffy white fur brim -->
+        <path d="M 54.8,34.4 C 60.8,31.4 70.0,32.6 75.8,36.2 C 77.6,37.3 77.1,40.4 74.6,40.2 C 69.0,37.8 61.6,37.0 55.8,38.8 C 53.4,39.5 52.8,35.5 54.8,34.4 Z" fill="url(#newyear-hatFur)"/>
+        <!-- White pom-pom -->
+        <path d="M 74.6,30.8 A 3.4,3.4 0 1,0 81.4,30.8 A 3.4,3.4 0 1,0 74.6,30.8 Z" fill="#FFFFFF"/>
+        <path d="M 75.4,32.2 A 3.4,3.4 0 0,0 80.8,32.0 A 3.4,3.4 0 0,1 75.4,32.2 Z" fill="#BFDBFE" fill-opacity="0.7"/>
+      </g>
+    </g>
+
+    <!-- Crisp glass inner rim highlight -->
+    <path d="M 505.50,256.00 L 505.37,323.27 L 504.98,346.89 L 504.32,364.31 L 503.40,378.60 L 502.22,390.87 L 500.77,401.72 L 499.05,411.46 L 497.06,420.32 L 494.79,428.44 L 492.24,435.91 L 489.40,442.83 L 486.26,449.24 L 482.83,455.18 L 479.08,460.71 L 475.01,465.84 L 470.60,470.60 L 465.84,475.01 L 460.71,479.08 L 455.18,482.83 L 449.24,486.26 L 442.83,489.40 L 435.91,492.24 L 428.44,494.79 L 420.32,497.06 L 411.46,499.05 L 401.72,500.77 L 390.87,502.22 L 378.60,503.40 L 364.31,504.32 L 346.89,504.98 L 323.27,505.37 L 256.00,505.50 L 188.73,505.37 L 165.11,504.98 L 147.69,504.32 L 133.40,503.40 L 121.13,502.22 L 110.28,500.77 L 100.54,499.05 L 91.68,497.06 L 83.56,494.79 L 76.09,492.24 L 69.17,489.40 L 62.76,486.26 L 56.82,482.83 L 51.29,479.08 L 46.16,475.01 L 41.40,470.60 L 36.99,465.84 L 32.92,460.71 L 29.17,455.18 L 25.74,449.24 L 22.60,442.83 L 19.76,435.91 L 17.21,428.44 L 14.94,420.32 L 12.95,411.46 L 11.23,401.72 L 9.78,390.87 L 8.60,378.60 L 7.68,364.31 L 7.02,346.89 L 6.63,323.27 L 6.50,256.00 L 6.63,188.73 L 7.02,165.11 L 7.68,147.69 L 8.60,133.40 L 9.78,121.13 L 11.23,110.28 L 12.95,100.54 L 14.94,91.68 L 17.21,83.56 L 19.76,76.09 L 22.60,69.17 L 25.74,62.76 L 29.17,56.82 L 32.92,51.29 L 36.99,46.16 L 41.40,41.40 L 46.16,36.99 L 51.29,32.92 L 56.82,29.17 L 62.76,25.74 L 69.17,22.60 L 76.09,19.76 L 83.56,17.21 L 91.68,14.94 L 100.54,12.95 L 110.28,11.23 L 121.13,9.78 L 133.40,8.60 L 147.69,7.68 L 165.11,7.02 L 188.73,6.63 L 256.00,6.50 L 323.27,6.63 L 346.89,7.02 L 364.31,7.68 L 378.60,8.60 L 390.87,9.78 L 401.72,11.23 L 411.46,12.95 L 420.32,14.94 L 428.44,17.21 L 435.91,19.76 L 442.83,22.60 L 449.24,25.74 L 455.18,29.17 L 460.71,32.92 L 465.84,36.99 L 470.60,41.40 L 475.01,46.16 L 479.08,51.29 L 482.83,56.82 L 486.26,62.76 L 489.40,69.17 L 492.24,76.09 L 494.79,83.56 L 497.06,91.68 L 499.05,100.54 L 500.77,110.28 L 502.22,121.13 L 503.40,133.40 L 504.32,147.69 L 504.98,165.11 L 505.37,188.73 Z" fill="none" stroke="#BAE6FD" stroke-width="2.2" stroke-opacity="0.26"/>
+  </g>
+</svg>

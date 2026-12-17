@@ -1,0 +1,100 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="NexusBubbleStudioTitle">Nexus Bubble Studio</string>
+    <string name="NexusBubbleStudioDesc">Custom chat bubbles, ornaments, stickers, frames and doodles</string>
+
+    <string name="NexusBubbleEnable">Enable custom bubbles</string>
+    <string name="NexusBubbleSameForBoth">Same style for outgoing and incoming</string>
+    <string name="NexusBubbleTabOutgoing">Outgoing</string>
+    <string name="NexusBubbleTabIncoming">Incoming</string>
+
+    <string name="NexusBubblePreviewIncoming">Hey! Look at these custom chat bubbles</string>
+    <string name="NexusBubblePreviewOutgoing">Looks awesome! Made in Bubble Studio</string>
+
+    <string name="NexusBubbleSectionPresets">Built-in Presets</string>
+    <string name="NexusBubbleSectionShape">Shape</string>
+    <string name="NexusBubbleSectionFill">Fill &amp; Opacity</string>
+    <string name="NexusBubbleSectionEffects">Border &amp; Effects</string>
+    <string name="NexusBubbleSectionDecor">Ornaments</string>
+    <string name="NexusBubbleSectionCustomMedia">Custom Sticker, Frame &amp; Doodle</string>
+    <string name="NexusBubbleSectionMyPresets">Saved Presets &amp; Share</string>
+
+    <string name="NexusBubblePresetDefault">Default</string>
+    <string name="NexusBubblePresetCapybara">Capybara</string>
+    <string name="NexusBubblePresetCatEars">Cat Ears</string>
+    <string name="NexusBubblePresetWinter">Winter</string>
+    <string name="NexusBubblePresetSakura">Sakura</string>
+    <string name="NexusBubblePresetPixelRpg">Pixel RPG</string>
+    <string name="NexusBubblePresetCyberHud">Cyber HUD</string>
+    <string name="NexusBubblePresetGlass">Glass</string>
+
+    <string name="NexusBubbleCornerRadius">Corner radius</string>
+    <string name="NexusBubbleTailMode">Bubble shape</string>
+    <string name="NexusBubbleTailClassic">Classic</string>
+    <string name="NexusBubbleTailNone">No tail</string>
+    <string name="NexusBubbleTailCapsule">Capsule</string>
+    <string name="NexusBubbleTailCutCorners">Cut corners</string>
+
+    <string name="NexusBubbleFillType">Fill mode</string>
+    <string name="NexusBubbleFillTheme">Theme</string>
+    <string name="NexusBubbleFillSolid">Solid</string>
+    <string name="NexusBubbleFillGradient">Gradient</string>
+    <string name="NexusBubbleFillGlass">Glass</string>
+    <string name="NexusBubbleColorPrimary">Primary color</string>
+    <string name="NexusBubbleColorSecondary">Secondary color</string>
+    <string name="NexusBubbleGradientAngle">Gradient angle</string>
+    <string name="NexusBubbleOpacity">Opacity</string>
+
+    <string name="NexusBubbleStrokeWidth">Border width</string>
+    <string name="NexusBubbleStrokeColor">Border color</string>
+    <string name="NexusBubbleGlow">Soft glow</string>
+    <string name="NexusBubbleGlowColor">Glow color</string>
+    <string name="NexusBubbleAccentStripe">Side accent stripe</string>
+    <string name="NexusBubbleAccentStripeColor">Stripe color</string>
+    <string name="NexusBubbleShadow">Drop shadow</string>
+
+    <string name="NexusBubbleOrnamentNone">None</string>
+
+    <string name="NexusBubblePickSticker">Pick PNG/WebP sticker</string>
+    <string name="NexusBubbleClearSticker">Remove sticker</string>
+    <string name="NexusBubbleStickerAnchor">Sticker position</string>
+    <string name="NexusBubbleAnchorTopLeft">Top left</string>
+    <string name="NexusBubbleAnchorTopRight">Top right</string>
+    <string name="NexusBubbleAnchorTopCenter">Top center</string>
+    <string name="NexusBubbleAnchorBottomLeft">Bottom left</string>
+    <string name="NexusBubbleAnchorBottomRight">Bottom right</string>
+    <string name="NexusBubbleStickerSize">Sticker size</string>
+    <string name="NexusBubbleStickerOffsetX">Sticker offset X</string>
+    <string name="NexusBubbleStickerOffsetY">Sticker offset Y</string>
+
+    <string name="NexusBubblePickFrame">Pick 9-slice frame</string>
+    <string name="NexusBubbleClearFrame">Remove frame</string>
+    <string name="NexusBubbleFrameInset">Frame corner inset</string>
+
+    <string name="NexusBubbleDrawDoodle">Draw on bubble</string>
+    <string name="NexusBubbleClearDoodle">Remove doodle</string>
+    <string name="NexusBubbleDoodleTitle">Draw on Bubble</string>
+    <string name="NexusBubbleDoodleBrushSize">Brush size</string>
+    <string name="NexusBubbleDoodleEraser">Eraser</string>
+    <string name="NexusBubbleDoodleUndo">Undo</string>
+    <string name="NexusBubbleDoodleClear">Clear</string>
+    <string name="NexusBubbleDoodleSave">Save</string>
+
+    <string name="NexusBubbleSavePreset">Save as preset</string>
+    <string name="NexusBubblePresetNameHint">Preset name</string>
+    <string name="NexusBubbleExportCode">Copy code</string>
+    <string name="NexusBubbleExportFile">Share file</string>
+    <string name="NexusBubbleImportCode">Import code</string>
+    <string name="NexusBubbleImportFile">Import file</string>
+    <string name="NexusBubbleImportHint">Paste .nexusbubble code here</string>
+    <string name="NexusBubbleNoSavedPresets">No saved presets yet</string>
+
+    <string name="NexusBubblePresetSaved">Preset saved</string>
+    <string name="NexusBubblePresetApplied">Preset applied</string>
+    <string name="NexusBubblePresetDeleted">Preset deleted</string>
+    <string name="NexusBubbleCopiedToClipboard">Preset code copied to clipboard</string>
+    <string name="NexusBubbleImportSuccess">Preset imported</string>
+    <string name="NexusBubbleImportFailed">Failed to import preset</string>
+    <string name="NexusBubbleImageLoadFailed">Failed to load image</string>
+    <string name="NexusBubbleResetStyle">Reset to default</string>
+</resources>

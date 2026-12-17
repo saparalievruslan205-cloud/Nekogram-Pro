@@ -1,9 +1,11 @@
 package org.telegram.utils.twidget;
 
 import android.app.Application;
+import android.content.Intent;
 
 import org.junit.Test;
 import org.junit.runner.RunWith;
+import org.robolectric.Robolectric;
 import org.robolectric.RobolectricTestRunner;
 import org.robolectric.RuntimeEnvironment;
 import org.robolectric.annotation.Config;
@@ -21,6 +23,15 @@ public class WidgetSecurityKillSwitchTest {
     @Test
     public void widgetEngineIsHardDisabledInPro() {
         assertTrue(WidgetSandboxSession.disabledByConfig());
+    }
+
+    @Test
+    public void widgetEngineServiceRefusesBindAndPreloadWhenDisabled() throws Exception {
+        WidgetEngineService.preload("/nonexistent/base.apk");
+        WidgetEngineService service = Robolectric.setupService(WidgetEngineService.class);
+        assertNull(service.onBind(new Intent()));
+        WidgetEngineService.Forked forked = Robolectric.setupService(WidgetEngineService.Forked.class);
+        assertNull(forked.onBind(new Intent()));
     }
 
     @Test

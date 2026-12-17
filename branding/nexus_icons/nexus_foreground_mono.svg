@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512" role="img" aria-label="NexusGram — Monochrome Themed Icon">
+  <g transform="scale(4.740741)">
+    <path d="M 31.473,38.227 A 27.50,27.50 0 0,1 79.842,44.594" fill="none" stroke="#FFFFFF" stroke-width="2.6" stroke-linecap="round"/>
+    <path d="M 76.527,69.773 A 27.50,27.50 0 0,1 28.158,63.406" fill="none" stroke="#FFFFFF" stroke-width="2.6" stroke-linecap="round"/>
+    <path d="M 78.682,50.173 A 2.550,2.550 0 1,0 83.782,50.173 A 2.550,2.550 0 1,0 78.682,50.173 Z" fill="#FFFFFF"/>
+    <path d="M 24.218,57.827 A 2.550,2.550 0 1,0 29.318,57.827 A 2.550,2.550 0 1,0 24.218,57.827 Z" fill="#FFFFFF"/>
+    <path d="M 36.00,39.25 A 4.25,4.25 0 0,1 44.50,39.25 L 44.50,68.75 A 4.25,4.25 0 0,1 36.00,68.75 Z" fill="#FFFFFF"/>
+    <path d="M 63.50,39.25 A 4.25,4.25 0 0,1 72.00,39.25 L 72.00,68.75 A 4.25,4.25 0 0,1 63.50,68.75 Z" fill="#FFFFFF"/>
+    <path d="M 43.359,36.352 L 70.859,65.852 A 4.25,4.25 0 0,1 64.641,71.648 L 37.141,42.148 A 4.25,4.25 0 0,1 43.359,36.352 Z" fill="#FFFFFF"/>
+  </g>
+</svg>

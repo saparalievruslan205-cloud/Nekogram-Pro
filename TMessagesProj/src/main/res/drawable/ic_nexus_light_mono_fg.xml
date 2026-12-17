@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <!-- Continuous refined pearl ring -->
+    <path
+        android:pathData="M 54,25.5 A 28.5,28.5 0 1,0 54,82.5 A 28.5,28.5 0 1,0 54,25.5 Z"
+        android:fillColor="#00000000"
+        android:strokeColor="#FFFFFF"
+        android:strokeWidth="2.2" />
+
+    <!-- Pearl sparkle accents -->
+    <path
+        android:pathData="M 79.0,30.5 L 80.1,33.4 L 83.0,34.5 L 80.1,35.6 L 79.0,38.5 L 77.9,35.6 L 75.0,34.5 L 77.9,33.4 Z"
+        android:fillColor="#FFFFFF" />
+    <path
+        android:pathData="M 29.0,69.5 L 29.9,71.8 L 32.2,72.7 L 29.9,73.6 L 29.0,75.9 L 28.1,73.6 L 25.8,72.7 L 28.1,71.8 Z"
+        android:fillColor="#FFFFFF" />
+
+    <!-- Lighter sleek Nexus N monogram -->
+    <path
+        android:pathData="M 37.25,40.00 A 3.65,3.65 0 0,1 44.55,40.00 L 44.55,68.00 A 3.65,3.65 0 0,1 37.25,68.00 Z"
+        android:fillColor="#FFFFFF" />
+    <path
+        android:pathData="M 63.45,40.00 A 3.65,3.65 0 0,1 70.75,40.00 L 70.75,68.00 A 3.65,3.65 0 0,1 63.45,68.00 Z"
+        android:fillColor="#FFFFFF" />
+    <path
+        android:pathData="M 43.45,37.40 L 69.75,65.60 A 3.65,3.65 0 0,1 64.45,70.60 L 38.15,42.40 A 3.65,3.65 0 0,1 43.45,37.40 Z"
+        android:fillColor="#FFFFFF" />
+</vector>

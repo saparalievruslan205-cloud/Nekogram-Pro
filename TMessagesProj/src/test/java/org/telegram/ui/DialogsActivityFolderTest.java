@@ -113,6 +113,22 @@ public class DialogsActivityFolderTest {
         assertReturnState();
     }
 
+    @Test
+    public void unreadOnlyBannerFilterFollowsFolderStateIdAcrossReorder() {
+        MessagesController.DialogFilter all = filter(0);
+        MessagesController.DialogFilter work = filter(42);
+        MessagesController.DialogFilter groups = filter(77);
+        // Suppose filters were reordered so Groups (id=77) moved from index 2 to index 1.
+        ShadowMessagesController.filters.add(all);
+        ShadowMessagesController.filters.add(groups);
+        ShadowMessagesController.filters.add(work);
+        main.controller = new MessagesController(0);
+
+        MessagesController.DialogFilter resolved =
+                ReflectionHelpers.callInstanceMethod(main, "getUnreadOnlyBannerFilter");
+        assertSame(groups, resolved);
+    }
+
     private void assertReturnState() {
         assertEquals(77, state().getFilterId());
         assertEquals(2, (int) ReflectionHelpers.getField(page, "selectedType"));

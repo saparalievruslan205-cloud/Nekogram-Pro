@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="NexusPushChannelName">Background Push Service</string>
+    <string name="NexusPushChannelDescription">Keeps MTProto connection alive for instant notifications on aggressive battery-saving ROMs.</string>
+    <string name="NexusPushNotificationTitle">NexusGram is listening for messages</string>
+    <string name="NexusPushNotificationText">Keeps background notifications reliable. You can hide this in system notification settings.</string>
+    <string name="NexusPushKeepAliveTitle">Keep-Alive Foreground Service</string>
+    <string name="NexusPushKeepAliveSummary">Prevents HyperOS, MIUI, ColorOS, OriginOS, and HarmonyOS from killing background notifications.</string>
+    <string name="NexusPushAggressiveReconnectTitle">Aggressive Push Reconnect</string>
+    <string name="NexusPushAggressiveReconnectSummary">Automatically restores MTProto push connection on network changes and watchdog ticks.</string>
+    <string name="NexusPushWatchdogIntervalTitle">Push Watchdog Interval</string>
+    <string name="NexusPushOpenAutoStart">Open Autostart Settings</string>
+    <string name="NexusPushOpenBatteryOptimization">Disable Battery Optimization</string>
+    <string name="NexusPushOpenBackgroundActivity">Open Background Activity Settings</string>
+</resources>

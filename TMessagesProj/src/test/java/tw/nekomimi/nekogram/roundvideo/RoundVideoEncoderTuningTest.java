@@ -456,4 +456,10 @@ public class RoundVideoEncoderTuningTest {
         assertEquals(0.5f, RoundVideoGlShader.clampStrength(0.5f), 1e-7f);
         assertEquals(1.0f, RoundVideoGlShader.clampStrength(2.0f), 0.0f);
     }
+
+    @Test
+    public void roundVideoAudioBitrateMatchesQualityToggle() {
+        assertEquals(96_000, RoundVideoQualityConfig.resolveAudioBitrate(true));
+        assertEquals(64_000, RoundVideoQualityConfig.resolveAudioBitrate(false));
+    }
 }

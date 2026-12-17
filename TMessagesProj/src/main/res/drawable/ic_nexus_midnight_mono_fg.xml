@@ -1,0 +1,48 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <!-- Crescent moon (top-right) -->
+    <path
+        android:pathData="M 76.2,23.2 A 6.4,6.4 0 1,0 82.0,32.4 A 4.8,4.8 0 1,1 76.2,23.2 Z"
+        android:fillColor="#FFFFFF" />
+
+    <!-- 4-pointed night stars -->
+    <path
+        android:pathData="M 27.5,24.5 L 28.6,27.4 L 31.5,28.5 L 28.6,29.6 L 27.5,32.5 L 26.4,29.6 L 23.5,28.5 L 26.4,27.4 Z"
+        android:fillColor="#FFFFFF" />
+    <path
+        android:pathData="M 80.5,73.2 L 81.4,75.6 L 83.8,76.5 L 81.4,77.4 L 80.5,79.8 L 79.6,77.4 L 77.2,76.5 L 79.6,75.6 Z"
+        android:fillColor="#FFFFFF" />
+    <path
+        android:pathData="M 25.2,75.0 A 1.7,1.7 0 1,0 28.6,75.0 A 1.7,1.7 0 1,0 25.2,75.0 Z"
+        android:fillColor="#FFFFFF" />
+
+    <!-- Sleek night orbit arcs -->
+    <path
+        android:pathData="M 28.5,43.0 A 28.0,28.0 0 0,1 66.5,28.8"
+        android:fillColor="#00000000"
+        android:strokeColor="#FFFFFF"
+        android:strokeWidth="2.4"
+        android:strokeLineCap="round" />
+    <path
+        android:pathData="M 79.5,65.0 A 28.0,28.0 0 0,1 35.0,74.8"
+        android:fillColor="#00000000"
+        android:strokeColor="#FFFFFF"
+        android:strokeWidth="2.4"
+        android:strokeLineCap="round" />
+
+    <!-- Nexus N monogram -->
+    <path
+        android:pathData="M 36.00,39.25 A 4.25,4.25 0 0,1 44.50,39.25 L 44.50,68.75 A 4.25,4.25 0 0,1 36.00,68.75 Z"
+        android:fillColor="#FFFFFF" />
+    <path
+        android:pathData="M 63.50,39.25 A 4.25,4.25 0 0,1 72.00,39.25 L 72.00,68.75 A 4.25,4.25 0 0,1 63.50,68.75 Z"
+        android:fillColor="#FFFFFF" />
+    <path
+        android:pathData="M 43.359,36.352 L 70.859,65.852 A 4.25,4.25 0 0,1 64.641,71.648 L 37.141,42.148 A 4.25,4.25 0 0,1 43.359,36.352 Z"
+        android:fillColor="#FFFFFF" />
+</vector>

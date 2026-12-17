@@ -8,6 +8,7 @@
 
 package org.telegram.messenger;
 
+import org.telegram.messenger.simbinding.SimBindController;
 import android.annotation.SuppressLint;
 import android.app.Activity;
 import android.app.Application;
@@ -32,6 +33,7 @@ import android.telephony.TelephonyManager;
 import android.view.ViewGroup;
 
 import androidx.annotation.NonNull;
+import androidx.core.content.ContextCompat;
 
 import com.google.android.gms.common.ConnectionResult;
 import com.google.android.gms.common.GooglePlayServicesUtil;
@@ -51,9 +53,10 @@ import java.io.File;
 import java.util.Locale;
 import java.util.concurrent.CountDownLatch;
 
-import tw.nekomimi.nekogram.FirebaseFix;
 import tw.nekomimi.nekogram.helpers.AnalyticsHelper;
 import tw.nekomimi.nekogram.helpers.CronetHelper;
+import tw.nekomimi.nekogram.nexus.push.NexusPushConfig;
+import tw.nekomimi.nekogram.nexus.push.NexusPushWatchdog;
 
 public class ApplicationLoader extends Application {
 
@@ -88,7 +91,6 @@ public class ApplicationLoader extends Application {
     @Override
     protected void attachBaseContext(Context base) {
         super.attachBaseContext(base);
-        FirebaseFix.check(base);
     }
 
     public static ILocationServiceProvider getLocationServiceProvider() {
@@ -221,9 +223,15 @@ public class ApplicationLoader extends Application {
                     }
 
                     boolean isSlow = isConnectionSlow();
+                    boolean aggressiveReconnect = NexusPushConfig.isAggressiveReconnectEnabled();
                     for (int a = 0; a < UserConfig.MAX_ACCOUNT_COUNT; a++) {
                         if (!UserConfig.getInstance(a).isClientActivated()) continue;
-                        ConnectionsManager.getInstance(a).checkConnection();
+                        ConnectionsManager cm = ConnectionsManager.getInstance(a);
+                        cm.checkConnection();
+                        if (aggressiveReconnect && NexusPushConfig.isAccountPushConnectionEnabled(a)) {
+                            cm.setPushConnectionEnabled(true);
+                            cm.resumeNetworkMaybe();
+                        }
                         FileLoader.getInstance(a).onNetworkChanged(isSlow);
                     }
                 }
@@ -270,11 +278,13 @@ public class ApplicationLoader extends Application {
             if (user != null) {
                 MessagesController.getInstance(a).putUser(user, true);
                 SendMessagesHelper.getInstance(a).checkUnsentMessages();
+                FeedReports.resume(a);
             }
         }
 
         ApplicationLoader app = (ApplicationLoader) ApplicationLoader.applicationContext;
         app.initPushServices();
+        NexusPushWatchdog.ensurePushConnections(false);
         if (BuildVars.LOGS_ENABLED) {
             FileLog.d("app initied");
         }
@@ -286,12 +296,14 @@ public class ApplicationLoader extends Application {
             DownloadController.getInstance(a);
         }
         BillingController.getInstance().startConnection();
-        if (!org.telegram.utils.twidget.WidgetSandboxSession.disabledByConfig()) {
-            // HTML widgets: the isolated engine's process up front, after the app's own start, so that a widget's first
-            // frame does not wait for it.
-            AndroidUtilities.runOnUIThread(() -> Utilities.globalQueue.postRunnable(
-                    () -> org.telegram.utils.twidget.WidgetSandboxSession.prewarmEngine(applicationContext)), 3000);
-        }
+        // HTML widgets: the isolated engine's process up front, after the app's own start, so that a widget's first
+        // frame does not wait for it.
+        AndroidUtilities.runOnUIThread(() -> Utilities.globalQueue.postRunnable(() -> {
+            if (!org.telegram.utils.twidget.WidgetSandboxSession.disabledByConfig()) {
+                org.telegram.utils.twidget.WidgetSandboxSession.prewarmEngine(applicationContext);
+            }
+            org.telegram.ui.Dictation.DictationLid.ensureOnStartup(applicationContext);
+        }), 3000);
     }
 
     public ApplicationLoader() {
@@ -363,6 +375,22 @@ public class ApplicationLoader extends Application {
                 super.onActivityStarted(activity);
                 if (wasInBackground) {
                     ensureCurrentNetworkGet(true);
+                    SimBindController.onAppForeground();
+                    NotificationsService.resetForegroundRetryBackoff();
+                    startPushService();
+                }
+            }
+
+            @Override
+            public void onActivityStopped(Activity activity) {
+                final boolean wasInBackground = isBackground();
+                super.onActivityStopped(activity);
+                if (!wasInBackground && isBackground()) {
+                    SimBindController.onAppBackground();
+                    if (NexusPushConfig.isEffectiveForegroundPushEnabled()) {
+                        NexusPushWatchdog.ensurePushConnections(false);
+                        NexusPushWatchdog.schedule(applicationContext);
+                    }
                 }
             }
         };
@@ -393,27 +421,47 @@ public class ApplicationLoader extends Application {
     });
 
     public static void startPushService() {
-        SharedPreferences preferences = MessagesController.getGlobalNotificationsSettings();
-        boolean enabled;
-        if (preferences.contains("pushService")) {
-            enabled = preferences.getBoolean("pushService", true);
-        } else {
-            enabled = MessagesController.getMainSettings(UserConfig.selectedAccount).getBoolean("keepAliveService", false);
+        if (applicationContext == null) {
+            return;
         }
+        boolean enabled = NexusPushConfig.isPushServiceEnabled();
+        Intent serviceIntent = new Intent(applicationContext, NotificationsService.class);
         if (enabled) {
+            NexusPushWatchdog.schedule(applicationContext);
+            if (applicationInited) {
+                NexusPushWatchdog.ensurePushConnections(false);
+            }
             try {
-                applicationContext.startService(new Intent(applicationContext, NotificationsService.class));
-            } catch (Throwable ignore) {
-
+                if (NexusPushConfig.isEffectiveForegroundPushEnabled() && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    serviceIntent.putExtra(NotificationsService.EXTRA_STARTED_AS_FOREGROUND, true);
+                    ContextCompat.startForegroundService(applicationContext, serviceIntent);
+                } else {
+                    applicationContext.startService(serviceIntent);
+                }
+            } catch (Throwable e) {
+                if (BuildVars.LOGS_ENABLED) {
+                    FileLog.e("startPushService fallback to KeepAliveJob", e);
+                }
+                KeepAliveJob.startJob();
+                NotificationsService.scheduleForegroundStartRetry(applicationContext);
             }
         } else {
-            applicationContext.stopService(new Intent(applicationContext, NotificationsService.class));
+            NotificationsService.resetForegroundRetryBackoff();
+            NexusPushWatchdog.cancel(applicationContext);
+            try {
+                applicationContext.stopService(serviceIntent);
+            } catch (Throwable ignore) {
+            }
         }
     }
 
     @Override
     public void onConfigurationChanged(Configuration newConfig) {
         super.onConfigurationChanged(newConfig);
+        // The widget engine's isolated process skips the client's start in onCreate, and so does every callback after it.
+        if (org.telegram.utils.twidget.WidgetEngineService.isEngineProcess()) {
+            return;
+        }
         try {
             LocaleController.getInstance().onDeviceConfigurationChange(newConfig);
             AndroidUtilities.checkDisplaySize(applicationContext, newConfig);

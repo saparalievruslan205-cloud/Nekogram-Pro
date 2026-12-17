@@ -28,7 +28,7 @@
 #define DOWNLOAD_CONNECTIONS_COUNT 8
 #define UPLOAD_CONNECTIONS_COUNT 8
 #define CONNECTION_BACKGROUND_KEEP_TIME 10000
-#define MAX_ACCOUNT_COUNT 8
+#define MAX_ACCOUNT_COUNT 20
 #define USE_DELEGATE_HOST_RESOLVE
 
 #define USE_IPV4_ONLY 0
@@ -164,6 +164,14 @@ typedef struct HandshakeDelegate {
 } HandshakeDelegate;
 
 #define AllConnectionTypes ConnectionTypeGeneric | ConnectionTypeDownload | ConnectionTypeUpload
+
+// since we no longer save 3 global refs per request, can we make request count limits higher?
+#define MAX_GENERAL_REQUESTS 60 * 8
+#define MAX_DOWNLOAD_REQUESTS_CANCELS 24 * 2
+#define MAX_DOWNLOAD_REQUESTS_PREMIUM 32 * 2
+#define MAX_DOWNLOAD_REQUESTS 16 * 2
+#define MAX_UPLOAD_REQUESTS 10 * 3
+#define MAX_CAPTCHA_CHECKS 5
 
 enum RequestFlag {
     RequestFlagEnableUnauthorized = 1,

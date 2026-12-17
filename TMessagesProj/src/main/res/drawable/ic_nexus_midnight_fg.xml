@@ -1,0 +1,126 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <!-- Subtle elevation shadow -->
+    <group android:translateY="1.4">
+        <path
+            android:pathData="M 36.00,39.25 A 4.25,4.25 0 0,1 44.50,39.25 L 44.50,68.75 A 4.25,4.25 0 0,1 36.00,68.75 Z"
+            android:fillColor="#020617"
+            android:fillAlpha="0.48" />
+        <path
+            android:pathData="M 63.50,39.25 A 4.25,4.25 0 0,1 72.00,39.25 L 72.00,68.75 A 4.25,4.25 0 0,1 63.50,68.75 Z"
+            android:fillColor="#020617"
+            android:fillAlpha="0.48" />
+        <path
+            android:pathData="M 43.359,36.352 L 70.859,65.852 A 4.25,4.25 0 0,1 64.641,71.648 L 37.141,42.148 A 4.25,4.25 0 0,1 43.359,36.352 Z"
+            android:fillColor="#020617"
+            android:fillAlpha="0.48" />
+    </group>
+
+    <!-- Soft luminous halo behind emblem -->
+    <group>
+        <path
+            android:pathData="M 36.00,39.25 A 4.25,4.25 0 0,1 44.50,39.25 L 44.50,68.75 A 4.25,4.25 0 0,1 36.00,68.75 Z"
+            android:fillColor="#00000000"
+            android:strokeColor="#38BDF8"
+            android:strokeAlpha="0.20"
+            android:strokeWidth="3.2" />
+        <path
+            android:pathData="M 63.50,39.25 A 4.25,4.25 0 0,1 72.00,39.25 L 72.00,68.75 A 4.25,4.25 0 0,1 63.50,68.75 Z"
+            android:fillColor="#00000000"
+            android:strokeColor="#38BDF8"
+            android:strokeAlpha="0.20"
+            android:strokeWidth="3.2" />
+        <path
+            android:pathData="M 43.359,36.352 L 70.859,65.852 A 4.25,4.25 0 0,1 64.641,71.648 L 37.141,42.148 A 4.25,4.25 0 0,1 43.359,36.352 Z"
+            android:fillColor="#00000000"
+            android:strokeColor="#38BDF8"
+            android:strokeAlpha="0.20"
+            android:strokeWidth="3.6" />
+    </group>
+
+    <!-- Orbital connection arcs -->
+    <path
+        android:pathData="M 31.473,38.227 A 27.50,27.50 0 0,1 79.842,44.594"
+        android:fillColor="#00000000"
+        android:strokeColor="#38BDF8"
+        android:strokeAlpha="0.68"
+        android:strokeWidth="2.5"
+        android:strokeLineCap="round" />
+    <path
+        android:pathData="M 76.527,69.773 A 27.50,27.50 0 0,1 28.158,63.406"
+        android:fillColor="#00000000"
+        android:strokeColor="#38BDF8"
+        android:strokeAlpha="0.68"
+        android:strokeWidth="2.5"
+        android:strokeLineCap="round" />
+
+    <!-- Orbital satellite nodes -->
+    <path
+        android:pathData="M 78.682,50.173 A 2.550,2.550 0 1,0 83.782,50.173 A 2.550,2.550 0 1,0 78.682,50.173 Z"
+        android:fillColor="#E0F7FF" />
+    <path
+        android:pathData="M 24.218,57.827 A 2.550,2.550 0 1,0 29.318,57.827 A 2.550,2.550 0 1,0 24.218,57.827 Z"
+        android:fillColor="#E0F7FF" />
+
+    <!-- Left and right Nexus pillars -->
+    <path android:pathData="M 36.00,39.25 A 4.25,4.25 0 0,1 44.50,39.25 L 44.50,68.75 A 4.25,4.25 0 0,1 36.00,68.75 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:type="linear"
+                android:startX="40.25"
+                android:startY="35"
+                android:endX="40.25"
+                android:endY="73">
+                <item android:color="#FFEFF8FF" android:offset="0" />
+                <item android:color="#FF93C5FD" android:offset="1" />
+            </gradient>
+        </aapt:attr>
+    </path>
+    <path android:pathData="M 63.50,39.25 A 4.25,4.25 0 0,1 72.00,39.25 L 72.00,68.75 A 4.25,4.25 0 0,1 63.50,68.75 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:type="linear"
+                android:startX="67.75"
+                android:startY="35"
+                android:endX="67.75"
+                android:endY="73">
+                <item android:color="#FFEFF8FF" android:offset="0" />
+                <item android:color="#FF93C5FD" android:offset="1" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- Soft bridge drop shadow onto pillars -->
+    <path
+        android:pathData="M 44.200,36.668 L 71.700,66.168 A 5.40,5.40 0 0,1 63.800,73.532 L 36.300,44.032 A 5.40,5.40 0 0,1 44.200,36.668 Z"
+        android:fillColor="#020617"
+        android:fillAlpha="0.38" />
+
+    <!-- Diagonal Nexus signal bridge -->
+    <path android:pathData="M 43.359,36.352 L 70.859,65.852 A 4.25,4.25 0 0,1 64.641,71.648 L 37.141,42.148 A 4.25,4.25 0 0,1 43.359,36.352 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:type="linear"
+                android:startX="37"
+                android:startY="36"
+                android:endX="71"
+                android:endY="72">
+                <item android:color="#FF7DF9FF" android:offset="0" />
+                <item android:color="#FF38BDF8" android:offset="0.52" />
+                <item android:color="#FF60A5FA" android:offset="1" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- Central Nexus convergence core -->
+    <path
+        android:pathData="M 54.000,49.300 L 55.308,52.692 L 58.700,54.000 L 55.308,55.308 L 54.000,58.700 L 52.692,55.308 L 49.300,54.000 L 52.692,52.692 Z"
+        android:fillColor="#FFFFFF"
+        android:fillAlpha="0.95" />
+</vector>

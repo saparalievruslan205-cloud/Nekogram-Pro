@@ -116,6 +116,39 @@ public class DialogsFolderStateTest {
         assertEquals(5, state.getScrollOffset());
     }
 
+    @Test
+    public void unreadOnlyAnchorFallsBackToClosestRemainingNeighborBelowThenAbove() {
+        long[] original = {10, 20, 30, 40, 50};
+        long[] fallbacks = DialogsFolderState.collectFallbackDialogIds(2, original.length, i -> original[i]);
+
+        // Primary dialog (30) disappears after being marked read; neighbor below (40) takes its slot.
+        DialogsFolderState state = folder(42);
+        state.saveScroll(2, -14, 30, fallbacks);
+        assertEquals(2, position(state, 10, 20, 40, 50));
+        assertEquals(-14, state.getScrollOffset());
+
+        // Both primary (30) and immediate neighbor below (40) disappear; next neighbor below (50) wins.
+        assertEquals(2, position(state, 10, 20, 50));
+
+        // All dialogs from anchor downward disappear; closest neighbor above (20) wins even if new unread arrived above.
+        assertEquals(2, position(state, 999, 10, 20));
+        assertEquals(-14, state.getScrollOffset());
+
+        // clearScroll drops fallback neighbors too.
+        state.clearScroll();
+        assertEquals(-1, position(state, 10, 20, 40, 50));
+    }
+
+    @Test
+    public void collectFallbackDialogIdsSkipsHeadersAndDuplicates() {
+        long[] rows = {0, 100, 200, 0, 300, 400};
+        long[] fallbacks = DialogsFolderState.collectFallbackDialogIds(2, rows.length, i -> rows[i]);
+        assertEquals(3, fallbacks.length);
+        assertEquals(300, fallbacks[0]);
+        assertEquals(400, fallbacks[1]);
+        assertEquals(100, fallbacks[2]);
+    }
+
     private static DialogsFolderState folder(int id) {
         DialogsFolderState state = new DialogsFolderState();
         state.selectFilter(id);

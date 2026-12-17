@@ -23,7 +23,6 @@ import org.telegram.ui.Cells.HeaderCell;
 import org.telegram.ui.Cells.TextCheckCell;
 import org.telegram.ui.Cells.TextInfoPrivacyCell;
 import org.telegram.ui.Cells.TextSettingsCell;
-import org.telegram.ui.Components.InstantCameraViewBase;
 import org.telegram.ui.Components.LayoutHelper;
 import org.telegram.ui.Components.RecyclerListView;
 import org.telegram.utils.recorder.round.RoundVideoSession;
@@ -35,7 +34,7 @@ import tw.nekomimi.nekogram.mediaquality.MediaQualityPolicy;
 import tw.nekomimi.nekogram.roundvideo.RoundVideoEncoderTuning;
 import tw.nekomimi.nekogram.roundvideo.RoundVideoQualityConfig;
 
-/** Configures the Camera2 round-video implementation. */
+/** Configures round-video recording. */
 public class RoundVideoSettingsActivity extends BaseFragment {
     private static final int TYPE_HEADER = 0;
     private static final int TYPE_CHECK = 1;
@@ -43,20 +42,19 @@ public class RoundVideoSettingsActivity extends BaseFragment {
     private static final int TYPE_INFO = 3;
 
     private static final int ROW_GENERAL_HEADER = 0;
-    private static final int ROW_ENABLED = 1;
-    private static final int ROW_OUTPUT_RESOLUTION = 2;
-    private static final int ROW_CAMERA_RESOLUTION = 3;
-    private static final int ROW_FRAME_RATE = 4;
-    private static final int ROW_BITRATE = 5;
-    private static final int ROW_GENERAL_INFO = 6;
-    private static final int ROW_QUALITY_HEADER = 7;
-    private static final int ROW_SHADER_ENHANCEMENT = 8;
-    private static final int ROW_LOW_LIGHT_ADAPTIVE_FPS = 9;
-    private static final int ROW_QUALITY_INFO = 10;
-    private static final int ROW_COMPOSITION_HEADER = 11;
-    private static final int ROW_COMPOSITION = 12;
-    private static final int ROW_COMPOSITION_INFO = 13;
-    private static final int ROW_COUNT = BuildConfig.DEBUG_PRIVATE_VERSION ? 14 : 11;
+    private static final int ROW_OUTPUT_RESOLUTION = 1;
+    private static final int ROW_CAMERA_RESOLUTION = 2;
+    private static final int ROW_FRAME_RATE = 3;
+    private static final int ROW_BITRATE = 4;
+    private static final int ROW_GENERAL_INFO = 5;
+    private static final int ROW_QUALITY_HEADER = 6;
+    private static final int ROW_SHADER_ENHANCEMENT = 7;
+    private static final int ROW_LOW_LIGHT_ADAPTIVE_FPS = 8;
+    private static final int ROW_QUALITY_INFO = 9;
+    private static final int ROW_COMPOSITION_HEADER = 10;
+    private static final int ROW_COMPOSITION = 11;
+    private static final int ROW_COMPOSITION_INFO = 12;
+    private static final int ROW_COUNT = BuildConfig.DEBUG_PRIVATE_VERSION ? 13 : 10;
 
     private static final RoundVideoSession.OutputResolution[] OUTPUT_RESOLUTIONS = {
             RoundVideoSession.OutputResolution.P640,
@@ -125,11 +123,6 @@ public class RoundVideoSettingsActivity extends BaseFragment {
     }
 
     private void onRowClicked(int position) {
-        if (position == ROW_ENABLED) {
-            SharedSettings.roundVideoCamera2Enabled.set(!InstantCameraViewBase.isCamera2Enabled(currentAccount));
-            adapter.notifyDataSetChanged();
-            return;
-        }
         if (position == ROW_SHADER_ENHANCEMENT) {
             if (!RoundVideoQualityConfig.isEnabled()) {
                 return;
@@ -144,9 +137,6 @@ public class RoundVideoSettingsActivity extends BaseFragment {
             }
             RoundVideoQualityConfig.setLowLightAdaptiveFpsEnabled(!RoundVideoQualityConfig.isLowLightAdaptiveFpsEnabled());
             adapter.notifyDataSetChanged();
-            return;
-        }
-        if (!InstantCameraViewBase.isCamera2Enabled(currentAccount)) {
             return;
         }
         if (position == ROW_OUTPUT_RESOLUTION) {
@@ -293,14 +283,8 @@ public class RoundVideoSettingsActivity extends BaseFragment {
         @Override
         public boolean isEnabled(RecyclerView.ViewHolder holder) {
             int position = holder.getAdapterPosition();
-            if (position == ROW_ENABLED) {
-                return true;
-            }
             if (position == ROW_SHADER_ENHANCEMENT || position == ROW_LOW_LIGHT_ADAPTIVE_FPS) {
                 return RoundVideoQualityConfig.isEnabled();
-            }
-            if (!InstantCameraViewBase.isCamera2Enabled(currentAccount)) {
-                return false;
             }
             return position == ROW_OUTPUT_RESOLUTION
                     || position == ROW_CAMERA_RESOLUTION
@@ -333,7 +317,6 @@ public class RoundVideoSettingsActivity extends BaseFragment {
 
         @Override
         public void onBindViewHolder(@NonNull RecyclerView.ViewHolder holder, int position) {
-            boolean enabled = InstantCameraViewBase.isCamera2Enabled(currentAccount);
             boolean qualityEnabled = RoundVideoQualityConfig.isEnabled();
             if (holder.getItemViewType() == TYPE_HEADER) {
                 HeaderCell cell = (HeaderCell) holder.itemView;
@@ -346,14 +329,7 @@ public class RoundVideoSettingsActivity extends BaseFragment {
                 }
             } else if (holder.getItemViewType() == TYPE_CHECK) {
                 TextCheckCell cell = (TextCheckCell) holder.itemView;
-                if (position == ROW_ENABLED) {
-                    cell.setEnabled(true);
-                    cell.setTextAndCheck(
-                            LocaleController.getString(R.string.RoundVideoUseNewRecorder),
-                            enabled,
-                            false
-                    );
-                } else if (position == ROW_SHADER_ENHANCEMENT) {
+                if (position == ROW_SHADER_ENHANCEMENT) {
                     cell.setEnabled(qualityEnabled);
                     cell.setTextAndCheck(
                             LocaleController.getString(R.string.ProRoundVideoShaderEnhancement),
@@ -368,7 +344,7 @@ public class RoundVideoSettingsActivity extends BaseFragment {
                             false
                     );
                 } else {
-                    cell.setEnabled(enabled);
+                    cell.setEnabled(true);
                     cell.setTextAndCheck(
                             LocaleController.getString(R.string.RoundVideoCompositionEnabled),
                             SharedSettings.roundVideoComposition.get(),
@@ -377,7 +353,6 @@ public class RoundVideoSettingsActivity extends BaseFragment {
                 }
             } else if (holder.getItemViewType() == TYPE_VALUE) {
                 TextSettingsCell cell = (TextSettingsCell) holder.itemView;
-                cell.setEnabled(enabled);
                 if (position == ROW_OUTPUT_RESOLUTION) {
                     cell.setTextAndValue(
                             LocaleController.getString(R.string.RoundVideoOutputResolution),
@@ -422,8 +397,7 @@ public class RoundVideoSettingsActivity extends BaseFragment {
                     || position == ROW_COMPOSITION_HEADER) {
                 return TYPE_HEADER;
             }
-            if (position == ROW_ENABLED
-                    || position == ROW_SHADER_ENHANCEMENT
+            if (position == ROW_SHADER_ENHANCEMENT
                     || position == ROW_LOW_LIGHT_ADAPTIVE_FPS
                     || position == ROW_COMPOSITION) {
                 return TYPE_CHECK;

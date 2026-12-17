@@ -54,6 +54,9 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 
+import tw.nekomimi.nekogram.nexus.avatarframe.NexusAvatarFrameConfig;
+import tw.nekomimi.nekogram.nexus.avatarframe.NexusAvatarFrameRenderer;
+
 public class ImageReceiver implements NotificationCenter.NotificationCenterDelegate, AnimatedEmojiSpan.InvalidateHolder {
 
     List<ImageReceiver> preloadReceivers;
@@ -199,6 +202,7 @@ public class ImageReceiver implements NotificationCenter.NotificationCenterDeleg
         public int cacheType;
         public Object parentObject;
         public String ext;
+        public boolean isSelfAvatar;
 
         private boolean isSet() {
             return imageLocation != null || thumbLocation != null || mediaLocation != null || thumb != null;
@@ -216,6 +220,7 @@ public class ImageReceiver implements NotificationCenter.NotificationCenterDeleg
             mediaLocation = null;
             thumb = null;
             parentObject = null;
+            isSelfAvatar = false;
         }
     }
 
@@ -328,6 +333,8 @@ public class ImageReceiver implements NotificationCenter.NotificationCenterDeleg
     private int[] emptyRoundRadius;
     private boolean isRoundRect = true;
     private Object mark;
+    private boolean isSelfAvatar;
+    private boolean suppressAvatarFrame;
 
     private Paint roundPaint;
     private final RectF roundRect = new RectF();
@@ -515,7 +522,20 @@ public class ImageReceiver implements NotificationCenter.NotificationCenterDeleg
                 }
             }
         }
+        isSelfAvatar = object instanceof TLRPC.User
+                && ((TLRPC.User) object).id != 0
+                && ((TLRPC.User) object).id == UserConfig.getInstance(currentAccount).getClientUserId();
+        if (setImageBackup != null && allowLoadingOnAttachedOnly && !attachedToWindow) {
+            setImageBackup.isSelfAvatar = isSelfAvatar;
+        }
 
+    }
+
+    public void setSelfAvatar(boolean selfAvatar) {
+        isSelfAvatar = selfAvatar;
+        if (setImageBackup != null && allowLoadingOnAttachedOnly && !attachedToWindow) {
+            setImageBackup.isSelfAvatar = selfAvatar;
+        }
     }
 
     public static File getAvatarLocalFile(int currentAccount, TLObject obj) {
@@ -575,6 +595,7 @@ public class ImageReceiver implements NotificationCenter.NotificationCenterDeleg
     }
 
     public void setImage(ImageLocation mediaLocation, String mediaFilter, ImageLocation imageLocation, String imageFilter, ImageLocation thumbLocation, String thumbFilter, Drawable thumb, long size, String ext, Object parentObject, int cacheType) {
+        isSelfAvatar = false;
         if (allowLoadingOnAttachedOnly && !attachedToWindow) {
             if (setImageBackup == null) {
                 setImageBackup = new SetImageBackup();
@@ -884,6 +905,7 @@ public class ImageReceiver implements NotificationCenter.NotificationCenterDeleg
     }
 
     public void setImageBitmap(Drawable bitmap) {
+        isSelfAvatar = false;
         ImageLoader.getInstance().cancelLoadingForImageReceiver(this, true);
 
         if (crossfadeWithOldImage) {
@@ -1101,6 +1123,7 @@ public class ImageReceiver implements NotificationCenter.NotificationCenterDeleg
     }
 
     public void clearImage() {
+        isSelfAvatar = false;
         for (int a = 0; a < 4; a++) {
             recycleBitmap(null, a);
         }
@@ -1127,6 +1150,7 @@ public class ImageReceiver implements NotificationCenter.NotificationCenterDeleg
             setImageBackup.ext = currentExt;
             setImageBackup.cacheType = currentCacheType;
             setImageBackup.parentObject = currentParentObject;
+            setImageBackup.isSelfAvatar = isSelfAvatar;
         }
         if (!ignoreNotifications) {
             if (observersGroup != null) {
@@ -1177,7 +1201,9 @@ public class ImageReceiver implements NotificationCenter.NotificationCenterDeleg
                     temp.thumb = null;
                 }
             }
+            boolean restoredSelfAvatar = temp.isSelfAvatar;
             setImage(temp.mediaLocation, temp.mediaFilter, temp.imageLocation, temp.imageFilter, temp.thumbLocation, temp.thumbFilter, temp.thumb, temp.size, temp.ext, temp.parentObject, temp.cacheType);
+            isSelfAvatar = restoredSelfAvatar;
             temp.clear();
             setImageBackup = temp;
             RLottieDrawable lottieDrawable = getLottieAnimation();
@@ -2120,7 +2146,37 @@ public class ImageReceiver implements NotificationCenter.NotificationCenterDeleg
                 decorators.get(i).onDraw(canvas, this);
             }
         }
+        if (isSelfAvatar && !suppressAvatarFrame && result && isVisible && NexusAvatarFrameConfig.isEnabled()) {
+            float frameX, frameY, frameW, frameH, frameAlpha;
+            int[] frameRadius;
+            if (backgroundThreadDrawHolder != null) {
+                frameX = backgroundThreadDrawHolder.imageX;
+                frameY = backgroundThreadDrawHolder.imageY;
+                frameW = backgroundThreadDrawHolder.imageW;
+                frameH = backgroundThreadDrawHolder.imageH;
+                frameRadius = backgroundThreadDrawHolder.roundRadius;
+                frameAlpha = backgroundThreadDrawHolder.overrideAlpha;
+            } else {
+                frameX = this.imageX;
+                frameY = this.imageY;
+                frameW = this.imageW;
+                frameH = this.imageH;
+                frameRadius = this.roundRadius;
+                frameAlpha = this.overrideAlpha;
+            }
+            if (frameW > 0f && frameH > 0f && frameAlpha > 0.01f && useRoundRadius && frameRadius != null) {
+                float minSide = Math.min(frameW, frameH);
+                float maxSide = Math.max(frameW, frameH);
+                if (frameRadius[0] >= minSide * 0.35f && (maxSide - minSide) <= maxSide * 0.15f) {
+                    NexusAvatarFrameRenderer.draw(canvas, frameX, frameY, frameW, frameH, frameAlpha);
+                }
+            }
+        }
         return result;
+    }
+
+    public void setSuppressAvatarFrame(boolean suppress) {
+        this.suppressAvatarFrame = suppress;
     }
 
     public void setManualAlphaAnimator(boolean value) {

@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="NexusSettings">Настройки Nexus</string>
+    <string name="NexusSettingsInfo">Дизайн, галерея, пуши, ИИ</string>
+
+    <string name="NexusSectionMediaQuality">Медиа и качество</string>
+    <string name="NexusSectionCameraSafety">Камера и безопасность</string>
+    <string name="NexusSectionAppearance">Внешний вид</string>
+    <string name="NexusSectionPrivacyNotifications">Приватность и уведомления</string>
+    <string name="NexusSectionDictationAi">Диктовка и ИИ</string>
+    <string name="NexusSectionUpdates">Обновления</string>
+
+    <string name="NexusInputSnowflakesTitle">Снежинки на панели ввода</string>
+    <string name="NexusInputSnowflakesDesc">Мягко падающие снежинки внутри панели ввода сообщений в чате</string>
+
+    <string name="NexusRoundVideoSettingsDesc">Разрешение, битрейт, FPS и настройка шейдера</string>
+
+    <string name="NexusDownloadQueueTitle">Очередь загрузок</string>
+    <string name="NexusDownloadQueueEmpty">Нет активных или приостановленных загрузок</string>
+    <string name="NexusDownloadQueuePauseAll">Приостановить все загрузки</string>
+    <string name="NexusDownloadQueueResumeAll">Возобновить все загрузки</string>
+    <string name="NexusDownloadQueuePausedNotice">Все загрузки приостановлены</string>
+    <string name="NexusDownloadQueueResumedNotice">Загрузки возобновлены</string>
+
+    <string name="NexusVersionTitle">Версия сборки</string>
+</resources>

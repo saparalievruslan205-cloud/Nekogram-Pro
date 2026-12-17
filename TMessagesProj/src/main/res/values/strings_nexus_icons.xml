@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="AppIconNexusSky">Nexus Classic</string>
+    <string name="AppIconNexusMidnight">Nexus Midnight</string>
+    <string name="AppIconNexusLight">Nexus Pearl</string>
+    <string name="AppIconNexusNewYear">Nexus Winter</string>
+</resources>

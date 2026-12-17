@@ -1,0 +1,159 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512" role="img" aria-label="Nekogram Pro — New Year Midnight Gold">
+  <defs>
+    <clipPath id="ny-squircleClip">
+      <path d="M 508.0,256.0 L 507.87,323.95 L 507.47,347.8 L 506.81,365.4 L 505.88,379.82 L 504.69,392.23 L 503.22,403.18 L 501.49,413.02 L 499.47,421.97 L 497.18,430.17 L 494.6,437.72 L 491.73,444.7 L 488.57,451.17 L 485.1,457.18 L 481.31,462.76 L 477.2,467.94 L 472.75,472.75 L 467.94,477.2 L 462.76,481.31 L 457.18,485.1 L 451.17,488.57 L 444.7,491.73 L 437.72,494.6 L 430.17,497.18 L 421.97,499.47 L 413.02,501.49 L 403.18,503.22 L 392.23,504.69 L 379.82,505.88 L 365.4,506.81 L 347.8,507.47 L 323.95,507.87 L 256.0,508.0 L 188.05,507.87 L 164.2,507.47 L 146.6,506.81 L 132.18,505.88 L 119.77,504.69 L 108.82,503.22 L 98.98,501.49 L 90.03,499.47 L 81.83,497.18 L 74.28,494.6 L 67.3,491.73 L 60.83,488.57 L 54.82,485.1 L 49.24,481.31 L 44.06,477.2 L 39.25,472.75 L 34.8,467.94 L 30.69,462.76 L 26.9,457.18 L 23.43,451.17 L 20.27,444.7 L 17.4,437.72 L 14.82,430.17 L 12.53,421.97 L 10.51,413.02 L 8.78,403.18 L 7.31,392.23 L 6.12,379.82 L 5.19,365.4 L 4.53,347.8 L 4.13,323.95 L 4.0,256.0 L 4.13,188.05 L 4.53,164.2 L 5.19,146.6 L 6.12,132.18 L 7.31,119.77 L 8.78,108.82 L 10.51,98.98 L 12.53,90.03 L 14.82,81.83 L 17.4,74.28 L 20.27,67.3 L 23.43,60.83 L 26.9,54.82 L 30.69,49.24 L 34.8,44.06 L 39.25,39.25 L 44.06,34.8 L 49.24,30.69 L 54.82,26.9 L 60.83,23.43 L 67.3,20.27 L 74.28,17.4 L 81.83,14.82 L 90.03,12.53 L 98.98,10.51 L 108.82,8.78 L 119.77,7.31 L 132.18,6.12 L 146.6,5.19 L 164.2,4.53 L 188.05,4.13 L 256.0,4.0 L 323.95,4.13 L 347.8,4.53 L 365.4,5.19 L 379.82,6.12 L 392.23,7.31 L 403.18,8.78 L 413.02,10.51 L 421.97,12.53 L 430.17,14.82 L 437.72,17.4 L 444.7,20.27 L 451.17,23.43 L 457.18,26.9 L 462.76,30.69 L 467.94,34.8 L 472.75,39.25 L 477.2,44.06 L 481.31,49.24 L 485.1,54.82 L 488.57,60.83 L 491.73,67.3 L 494.6,74.28 L 497.18,81.83 L 499.47,90.03 L 501.49,98.98 L 503.22,108.82 L 504.69,119.77 L 505.88,132.18 L 506.81,146.6 L 507.47,164.2 L 507.87,188.05 Z"/>
+    </clipPath>
+    <linearGradient id="ny-bgGrad" x1="12%" y1="6%" x2="88%" y2="94%">
+      <stop offset="0%" stop-color="#070A12"/>
+      <stop offset="50%" stop-color="#101728"/>
+      <stop offset="100%" stop-color="#080C16"/>
+    </linearGradient>
+    <radialGradient id="ny-bgAura" cx="272" cy="236" r="215" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#E8B861" stop-opacity="0.22"/>
+      <stop offset="58%" stop-color="#E8B861" stop-opacity="0.062"/>
+      <stop offset="100%" stop-color="#E8B861" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="ny-topSheen" cx="256" cy="24" r="240" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.04"/>
+      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="ny-falconStroke" x1="8%" y1="12%" x2="90%" y2="88%">
+      <stop offset="0%" stop-color="#FFF5D6"/>
+      <stop offset="46%" stop-color="#EBC273"/>
+      <stop offset="100%" stop-color="#B98539"/>
+    </linearGradient>
+    <filter id="ny-falconGlow" x="-18%" y="-18%" width="136%" height="136%">
+      <feGaussianBlur in="SourceGraphic" stdDeviation="5.5" result="blur"/>
+      <feComponentTransfer in="blur" result="softGlow">
+        <feFuncA type="linear" slope="0.3"/>
+      </feComponentTransfer>
+      <feMerge>
+        <feMergeNode in="softGlow"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    <linearGradient id="ny-hatRedGrad" x1="15%" y1="8%" x2="86%" y2="94%">
+      <stop offset="0%" stop-color="#FF4C5E"/>
+      <stop offset="46%" stop-color="#DA1D35"/>
+      <stop offset="100%" stop-color="#870B1D"/>
+    </linearGradient>
+    <linearGradient id="ny-hatCuffGrad" x1="0%" y1="0%" x2="8%" y2="100%">
+      <stop offset="0%" stop-color="#FFFFFF"/>
+      <stop offset="56%" stop-color="#EFF5FC"/>
+      <stop offset="100%" stop-color="#C6D5E8"/>
+    </linearGradient>
+    <radialGradient id="ny-hatPomGrad" cx="34%" cy="30%" r="70%">
+      <stop offset="0%" stop-color="#FFFFFF"/>
+      <stop offset="64%" stop-color="#EAF2FB"/>
+      <stop offset="100%" stop-color="#BCCCE0"/>
+    </radialGradient>
+    <filter id="ny-hatShadow" x="-25%" y="-25%" width="150%" height="150%">
+      <feDropShadow dx="0" dy="4" stdDeviation="4" flood-color="#05070D" flood-opacity="0.54"/>
+    </filter>
+  </defs>
+
+  <!-- Squircle App Icon Background -->
+  <g clip-path="url(#ny-squircleClip)">
+    <rect width="512" height="512" fill="url(#ny-bgGrad)"/>
+    <rect width="512" height="512" fill="url(#ny-bgAura)"/>
+    <rect width="512" height="256" fill="url(#ny-topSheen)"/>
+  <!-- Delicate winter starlight -->
+  <g id="ny-winter-sparkles">
+    <path d="M 112.0,73.5 L 113.9,80.1 L 120.5,82.0 L 113.9,83.9 L 112.0,90.5 L 110.1,83.9 L 103.5,82.0 L 110.1,80.1 Z" fill="#FFF3D1" opacity="0.78"/>
+    <path d="M 360.0,63.5 L 362.3,71.7 L 370.5,74.0 L 362.3,76.3 L 360.0,84.5 L 357.7,76.3 L 349.5,74.0 L 357.7,71.7 Z" fill="#FFF3D1" opacity="0.88"/>
+    <path d="M 344.0,404.5 L 345.6,410.4 L 351.5,412.0 L 345.6,413.6 L 344.0,419.5 L 342.4,413.6 L 336.5,412.0 L 342.4,410.4 Z" fill="#FFF3D1" opacity="0.68"/>
+    <circle cx="418" cy="256" r="2.3" fill="#FFF5DA" opacity="0.62"/>
+    <circle cx="96" cy="314" r="2.1" fill="#FFF5DA" opacity="0.54"/>
+    <circle cx="210" cy="62" r="1.8" fill="#FFF5DA" opacity="0.48"/>
+    <circle cx="402" cy="366" r="1.7" fill="#FFF5DA" opacity="0.45"/>
+  </g>
+    <!-- Geometric Origami Falcon -->
+    <g id="ny-falcon-emblem" filter="url(#ny-falconGlow)">
+      <!-- Subtle translucent origami facets -->
+      <g id="ny-falcon-facets">
+      <polygon points="301.36,262.38 389.66,193.0 453.64,116.58 337.0,255.9" fill="#8F6327" fill-opacity="0.11"/>
+      <polygon points="375.53,204.1 408.28,165.18 407.84,171.28" fill="#D6A24F" fill-opacity="0.14"/>
+      <polygon points="407.84,171.28 453.64,116.58 443.92,165.18 369.66,216.89" fill="#FAD88E" fill-opacity="0.21"/>
+      <polygon points="443.92,165.18 466.6,139.26 447.16,192.72 349.96,251.04 369.66,216.89" fill="#8F6327" fill-opacity="0.11"/>
+      <polygon points="447.16,192.72 421.24,226.74 346.72,255.9 349.96,251.04" fill="#2B1C09" fill-opacity="0.36"/>
+      <polygon points="234.94,338.52 128.02,379.02 168.52,385.5 228.46,353.1" fill="#D6A24F" fill-opacity="0.14"/>
+      <polygon points="228.46,353.1 168.52,385.5 140.98,402.51 176.62,403.32 221.98,367.68" fill="#8F6327" fill-opacity="0.11"/>
+      <polygon points="221.98,367.68 176.62,403.32 171.76,427.62 207.4,408.18 231.96,363.6" fill="#D6A24F" fill-opacity="0.14"/>
+      <polygon points="231.96,363.6 207.4,408.18 202.54,419.52 228.46,401.7 244.08,358.64" fill="#8F6327" fill-opacity="0.11"/>
+      <polygon points="244.08,358.64 228.46,401.7 226.84,408.18 244.66,395.22 257.62,353.1" fill="#2B1C09" fill-opacity="0.36"/>
+      <polygon points="253.57,286.16 215.5,322.32 239.8,319.08 275.44,293.16" fill="#8F6327" fill-opacity="0.11"/>
+      <polygon points="233.69,274.5 186.34,315.84 222.32,315.84 241.42,282.27" fill="#8F6327" fill-opacity="0.11"/>
+      <polygon points="231.88,266.2 165.28,302.88 197.13,306.42 233.58,273.98" fill="#D6A24F" fill-opacity="0.14"/>
+      <polygon points="230.06,257.91 137.74,285.06 180.14,294.7 231.76,265.68" fill="#D6A24F" fill-opacity="0.14"/>
+      <polygon points="228.14,249.1 97.24,262.38 142.6,276.96 229.95,257.39" fill="#D6A24F" fill-opacity="0.14"/>
+      <polygon points="226.32,240.8 68.08,225.12 110.2,247.8 227.91,248.06" fill="#FAD88E" fill-opacity="0.21"/>
+      <polygon points="224.51,232.51 47.02,176.52 92.38,208.92 226.09,239.76" fill="#FAD88E" fill-opacity="0.21"/>
+      <polygon points="97.24,145.74 45.4,124.68 84.28,171.66 224.28,231.47 223.6,228.36" fill="#FAD88E" fill-opacity="0.21"/>
+      <polygon points="69.7,93.9 183.1,179.76 223.6,228.36 97.24,145.74" fill="#FAD88E" fill-opacity="0.21"/>
+      <polygon points="252.63,309.75 234.94,338.52 221.98,367.68 257.62,353.1 286.78,299.64" fill="#8F6327" fill-opacity="0.11"/>
+      <polygon points="286.78,299.64 298.12,294.78 298.12,317.46 257.62,353.1" fill="#D6A24F" fill-opacity="0.14"/>
+      <polygon points="298.12,317.46 327.28,315.03 314.32,332.04 257.62,353.1" fill="#FAD88E" fill-opacity="0.21"/>
+      <polygon points="183.1,179.76 228.46,204.06 298.12,294.78 275.44,293.16 223.6,228.36" fill="#FAD88E" fill-opacity="0.21"/>
+      <polygon points="223.6,228.36 275.44,293.16 234.94,280.2" fill="#D6A24F" fill-opacity="0.14"/>
+      <polygon points="288.4,265.62 335.38,259.95 358.06,268.86 364.54,281.01 349.96,294.78 345.1,299.64 327.28,315.03 298.12,317.46 298.12,294.78 288.4,265.62" fill="#FAD88E" fill-opacity="0.21"/>
+      <polygon points="288.4,265.62 320.8,280.2 309.46,307.74 333.76,294.78" fill="#8F6327" fill-opacity="0.11"/>
+      <polygon points="364.54,281.01 375.88,290.73 369.4,308.55 363.73,296.4 349.96,294.78" fill="#FAD88E" fill-opacity="0.21"/>
+      <polygon points="349.96,294.78 363.73,301.26 345.1,299.64" fill="#2B1C09" fill-opacity="0.36"/>
+      </g>
+      <!-- Precision geometric linework -->
+      <g id="ny-falcon-strokes">
+      <path d="M 301.36,262.38 L 389.66,193.0" fill="none" stroke="url(#ny-falconStroke)" stroke-width="6.0" stroke-linecap="round" stroke-linejoin="round"/>
+      <path d="M 375.53,204.1 L 408.28,165.18 L 407.84,171.28 L 453.64,116.58 L 443.92,165.18 L 466.6,139.26 L 447.16,192.72 L 421.24,226.74 L 346.72,255.9" fill="none" stroke="url(#ny-falconStroke)" stroke-width="6.0" stroke-linecap="round" stroke-linejoin="round"/>
+      <path d="M 453.64,116.58 L 337.0,255.9" fill="none" stroke="url(#ny-falconStroke)" stroke-width="4.3" stroke-linecap="round" stroke-linejoin="round"/>
+      <path d="M 443.92,165.18 L 369.66,216.89" fill="none" stroke="url(#ny-falconStroke)" stroke-width="4.3" stroke-linecap="round" stroke-linejoin="round"/>
+      <path d="M 447.16,192.72 L 349.96,251.04" fill="none" stroke="url(#ny-falconStroke)" stroke-width="4.3" stroke-linecap="round" stroke-linejoin="round"/>
+      <path d="M 234.94,338.52 L 128.02,379.02 L 168.52,385.5 L 140.98,402.51 L 176.62,403.32 L 171.76,427.62 L 207.4,408.18 L 202.54,419.52 L 228.46,401.7 L 226.84,408.18 L 244.66,395.22 L 257.62,353.1" fill="none" stroke="url(#ny-falconStroke)" stroke-width="6.0" stroke-linecap="round" stroke-linejoin="round"/>
+      <path d="M 168.52,385.5 L 228.46,353.1" fill="none" stroke="url(#ny-falconStroke)" stroke-width="4.3" stroke-linecap="round" stroke-linejoin="round"/>
+      <path d="M 176.62,403.32 L 221.98,367.68" fill="none" stroke="url(#ny-falconStroke)" stroke-width="4.3" stroke-linecap="round" stroke-linejoin="round"/>
+      <path d="M 207.4,408.18 L 231.96,363.6" fill="none" stroke="url(#ny-falconStroke)" stroke-width="4.3" stroke-linecap="round" stroke-linejoin="round"/>
+      <path d="M 228.46,401.7 L 244.08,358.64" fill="none" stroke="url(#ny-falconStroke)" stroke-width="4.3" stroke-linecap="round" stroke-linejoin="round"/>
+      <path d="M 69.7,93.9 L 183.1,179.76 L 223.6,228.36 L 97.24,145.74 Z" fill="none" stroke="url(#ny-falconStroke)" stroke-width="6.0" stroke-linecap="round" stroke-linejoin="round"/>
+      <path d="M 97.24,145.74 L 45.4,124.68 L 84.28,171.66 L 224.28,231.47" fill="none" stroke="url(#ny-falconStroke)" stroke-width="6.0" stroke-linecap="round" stroke-linejoin="round"/>
+      <path d="M 224.51,232.51 L 47.02,176.52 L 92.38,208.92 L 226.09,239.76" fill="none" stroke="url(#ny-falconStroke)" stroke-width="6.0" stroke-linecap="round" stroke-linejoin="round"/>
+      <path d="M 226.32,240.8 L 68.08,225.12 L 110.2,247.8 L 227.91,248.06" fill="none" stroke="url(#ny-falconStroke)" stroke-width="6.0" stroke-linecap="round" stroke-linejoin="round"/>
+      <path d="M 228.14,249.1 L 97.24,262.38 L 142.6,276.96 L 229.95,257.39" fill="none" stroke="url(#ny-falconStroke)" stroke-width="6.0" stroke-linecap="round" stroke-linejoin="round"/>
+      <path d="M 230.06,257.91 L 137.74,285.06 L 180.14,294.7" fill="none" stroke="url(#ny-falconStroke)" stroke-width="6.0" stroke-linecap="round" stroke-linejoin="round"/>
+      <path d="M 231.88,266.2 L 165.28,302.88 L 197.13,306.42" fill="none" stroke="url(#ny-falconStroke)" stroke-width="6.0" stroke-linecap="round" stroke-linejoin="round"/>
+      <path d="M 233.69,274.5 L 186.34,315.84 L 222.32,315.84" fill="none" stroke="url(#ny-falconStroke)" stroke-width="6.0" stroke-linecap="round" stroke-linejoin="round"/>
+      <path d="M 241.42,282.27 L 222.32,315.84" fill="none" stroke="url(#ny-falconStroke)" stroke-width="4.3" stroke-linecap="round" stroke-linejoin="round"/>
+      <path d="M 253.57,286.16 L 215.5,322.32 L 239.8,319.08 L 275.44,293.16" fill="none" stroke="url(#ny-falconStroke)" stroke-width="6.0" stroke-linecap="round" stroke-linejoin="round"/>
+      <path d="M 183.1,179.76 L 228.46,204.06 L 298.12,294.78 L 298.12,317.46 L 257.62,353.1" fill="none" stroke="url(#ny-falconStroke)" stroke-width="6.0" stroke-linecap="round" stroke-linejoin="round"/>
+      <path d="M 223.6,228.36 L 275.44,293.16 L 234.94,280.2 Z" fill="none" stroke="url(#ny-falconStroke)" stroke-width="6.0" stroke-linecap="round" stroke-linejoin="round"/>
+      <path d="M 252.63,309.75 L 234.94,338.52 L 221.98,367.68 L 257.62,353.1 L 314.32,332.04 L 327.28,315.03 L 345.1,299.64" fill="none" stroke="url(#ny-falconStroke)" stroke-width="6.0" stroke-linecap="round" stroke-linejoin="round"/>
+      <path d="M 298.12,317.46 L 327.28,315.03" fill="none" stroke="url(#ny-falconStroke)" stroke-width="4.3" stroke-linecap="round" stroke-linejoin="round"/>
+      <path d="M 234.94,338.52 L 286.78,299.64 L 257.62,353.1" fill="none" stroke="url(#ny-falconStroke)" stroke-width="4.3" stroke-linecap="round" stroke-linejoin="round"/>
+      <path d="M 288.4,265.62 L 335.38,259.95 L 358.06,268.86 L 364.54,281.01 L 375.88,290.73 L 369.4,308.55 L 363.73,296.4 L 349.96,294.78" fill="none" stroke="url(#ny-falconStroke)" stroke-width="6.0" stroke-linecap="round" stroke-linejoin="round"/>
+      <path d="M 364.54,281.01 L 349.96,294.78 L 363.73,301.26 L 345.1,299.64" fill="none" stroke="url(#ny-falconStroke)" stroke-width="4.5" stroke-linecap="round" stroke-linejoin="round"/>
+      <path d="M 288.4,265.62 L 320.8,280.2 L 309.46,307.74 L 333.76,294.78" fill="none" stroke="url(#ny-falconStroke)" stroke-width="6.0" stroke-linecap="round" stroke-linejoin="round"/>
+      <path d="M 326.47,273.72 L 360.49,281.82" fill="none" stroke="url(#ny-falconStroke)" stroke-width="4.5" stroke-linecap="round" stroke-linejoin="round"/>
+      </g>
+      <!-- Fierce Falcon Eye -->
+      <g id="ny-falcon-eye">
+        <polygon points="336.19,276.15 354.01,281.01 343.48,287.49 337.81,283.44" fill="#120C05" stroke="url(#ny-falconStroke)" stroke-width="3.5" stroke-linejoin="round"/>
+        <circle cx="345.16" cy="281.15" r="2.2" fill="#FFF5D4"/>
+      </g>
+    </g>
+  <!-- Festive New Year Santa Hat -->
+  <g id="ny-santa-hat" filter="url(#ny-hatShadow)">
+    <path d="M 295.69,276.15 C 317.56,265.62 341.86,263.19 362.11,269.67 L 360.49,275.34 C 340.24,270.48 299.74,281.82 295.69,276.15 Z" fill="#05070C" opacity="0.58"/>
+    <!-- Crimson velvet cap -->
+    <path d="M 294.07,259.14 C 299.74,241.32 324.04,234.84 356.44,248.61 C 349.96,221.88 332.14,205.68 311.89,205.68 C 291.64,205.68 281.11,223.5 276.25,240.51 C 283.54,246.99 290.02,254.28 294.07,259.14 Z" fill="url(#ny-hatRedGrad)"/>
+    <path d="M 335.38,221.07 C 324.04,210.54 306.22,210.54 294.07,221.88 C 307.84,216.21 324.04,217.02 337.81,229.17 Z" fill="#FFADB5" opacity="0.22"/>
+    <path d="M 322.42,217.83 C 308.65,225.93 301.36,237.27 297.31,249.42" fill="none" stroke="#6E0917" stroke-width="2.0" stroke-linecap="round" opacity="0.38"/>
+    <path d="M 295.69,255.9 C 309.46,240.51 328.9,234.03 353.2,246.99 C 333.76,241.32 312.7,245.37 298.93,257.52 Z" fill="#4A0510" opacity="0.28"/>
+    <!-- Fluffy snow-white pom-pom -->
+    <path d="M 286.49,247.8 C 288.35,250.9 286.76,254.74 283.25,255.61 C 282.38,259.12 278.54,260.71 275.44,258.85 C 272.34,260.71 268.5,259.12 267.63,255.61 C 264.12,254.74 262.53,250.9 264.39,247.8 C 262.53,244.7 264.12,240.86 267.63,239.99 C 268.5,236.48 272.34,234.89 275.44,236.76 C 278.54,234.89 282.38,236.48 283.25,239.99 C 286.76,240.86 288.35,244.7 286.49,247.8 Z" fill="url(#ny-hatPomGrad)"/>
+    <circle cx="273.01" cy="244.56" r="4.21" fill="#FFFFFF" opacity="0.72"/>
+    <!-- Plush snow-white fur cuff -->
+    <path d="M 290.83,259.14 C 298.93,252.66 307.84,248.61 315.13,247.8 C 324.04,244.56 333.76,243.75 341.86,246.18 C 349.96,246.18 357.25,247.8 362.92,251.04 C 368.59,254.28 367.78,265.62 362.11,268.05 C 353.2,266.43 345.1,264.0 338.62,263.19 C 328.9,262.38 320.8,264.0 313.51,267.24 C 306.22,271.29 302.17,275.34 297.31,276.15 C 290.83,275.34 286.78,264.81 290.83,259.14 Z" fill="url(#ny-hatCuffGrad)"/>
+    <path d="M 297.31,260.76 C 316.75,250.23 340.24,247.8 358.87,253.47" fill="none" stroke="#FFFFFF" stroke-width="2.5" stroke-linecap="round" opacity="0.88"/>
+  </g>
+    <!-- Crisp glass inner rim highlight -->
+    <path d="M 505.5,256.0 L 505.37,323.27 L 504.98,346.89 L 504.32,364.31 L 503.4,378.6 L 502.22,390.87 L 500.77,401.72 L 499.05,411.46 L 497.06,420.32 L 494.79,428.44 L 492.24,435.91 L 489.4,442.83 L 486.26,449.24 L 482.83,455.18 L 479.08,460.71 L 475.01,465.84 L 470.6,470.6 L 465.84,475.01 L 460.71,479.08 L 455.18,482.83 L 449.24,486.26 L 442.83,489.4 L 435.91,492.24 L 428.44,494.79 L 420.32,497.06 L 411.46,499.05 L 401.72,500.77 L 390.87,502.22 L 378.6,503.4 L 364.31,504.32 L 346.89,504.98 L 323.27,505.37 L 256.0,505.5 L 188.73,505.37 L 165.11,504.98 L 147.69,504.32 L 133.4,503.4 L 121.13,502.22 L 110.28,500.77 L 100.54,499.05 L 91.68,497.06 L 83.56,494.79 L 76.09,492.24 L 69.17,489.4 L 62.76,486.26 L 56.82,482.83 L 51.29,479.08 L 46.16,475.01 L 41.4,470.6 L 36.99,465.84 L 32.92,460.71 L 29.17,455.18 L 25.74,449.24 L 22.6,442.83 L 19.76,435.91 L 17.21,428.44 L 14.94,420.32 L 12.95,411.46 L 11.23,401.72 L 9.78,390.87 L 8.6,378.6 L 7.68,364.31 L 7.02,346.89 L 6.63,323.27 L 6.5,256.0 L 6.63,188.73 L 7.02,165.11 L 7.68,147.69 L 8.6,133.4 L 9.78,121.13 L 11.23,110.28 L 12.95,100.54 L 14.94,91.68 L 17.21,83.56 L 19.76,76.09 L 22.6,69.17 L 25.74,62.76 L 29.17,56.82 L 32.92,51.29 L 36.99,46.16 L 41.4,41.4 L 46.16,36.99 L 51.29,32.92 L 56.82,29.17 L 62.76,25.74 L 69.17,22.6 L 76.09,19.76 L 83.56,17.21 L 91.68,14.94 L 100.54,12.95 L 110.28,11.23 L 121.13,9.78 L 133.4,8.6 L 147.69,7.68 L 165.11,7.02 L 188.73,6.63 L 256.0,6.5 L 323.27,6.63 L 346.89,7.02 L 364.31,7.68 L 378.6,8.6 L 390.87,9.78 L 401.72,11.23 L 411.46,12.95 L 420.32,14.94 L 428.44,17.21 L 435.91,19.76 L 442.83,22.6 L 449.24,25.74 L 455.18,29.17 L 460.71,32.92 L 465.84,36.99 L 470.6,41.4 L 475.01,46.16 L 479.08,51.29 L 482.83,56.82 L 486.26,62.76 L 489.4,69.17 L 492.24,76.09 L 494.79,83.56 L 497.06,91.68 L 499.05,100.54 L 500.77,110.28 L 502.22,121.13 L 503.4,133.4 L 504.32,147.69 L 504.98,165.11 L 505.37,188.73 Z" fill="none" stroke="#F5D692" stroke-width="2.2" stroke-opacity="0.24"/>
+  </g>
+</svg>

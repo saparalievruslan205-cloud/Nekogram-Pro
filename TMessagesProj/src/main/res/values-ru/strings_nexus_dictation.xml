@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="NexusDictationTitle">Умная диктовка</string>
+    <string name="NexusDictationProvider">AI-провайдер</string>
+    <string name="NexusDictationProviderTelegram">Telegram AI (по умолчанию)</string>
+    <string name="NexusDictationProviderGemini">Google Gemini</string>
+    <string name="NexusDictationProviderOpenAi">OpenAI-совместимый</string>
+    <string name="NexusDictationBaseUrl">Base URL</string>
+    <string name="NexusDictationModel">Модель</string>
+    <string name="NexusDictationApiKey">API-ключ</string>
+    <string name="NexusDictationApiKeySet">Настроен</string>
+    <string name="NexusDictationApiKeyNotSet">Не задан</string>
+    <string name="NexusDictationGetGeminiKey">Получить бесплатный ключ Gemini</string>
+    <string name="NexusDictationGetGeminiKeyInfo">Откроет Google AI Studio (aistudio.google.com/apikey)</string>
+    <string name="NexusDictationModelCustom">Ввести вручную…</string>
+    <string name="NexusDictationAutoEnhance">Авто-очистка после диктовки</string>
+    <string name="NexusDictationAutoEnhanceInfo">Автоматически очищать надиктованный фрагмент после остановки распознавания. Никогда не работает в секретных чатах.</string>
+    <string name="NexusDictationCleanupLevel">Уровень очистки</string>
+    <string name="NexusDictationCleanupLight">Лёгкая</string>
+    <string name="NexusDictationCleanupModerate">Умеренная</string>
+    <string name="NexusDictationCleanupConcise">Сжатая</string>
+    <string name="NexusDictationRemoveSelfCorrections">Убирать самоисправления</string>
+    <string name="NexusDictationRemoveSelfCorrectionsInfo">Удалять ошибочно сказанные фрагменты, которые вы сразу исправили или пересказали вслух.</string>
+    <string name="NexusDictationEnhanceWholeDraft">Обрабатывать весь черновик</string>
+    <string name="NexusDictationEnhanceWholeDraftInfo">Если выключено, на очистку отправляется только новый надиктованный фрагмент без остального текста черновика.</string>
+    <string name="NexusDictationCustomPrompt">Свой системный промпт</string>
+    <string name="NexusDictationCustomPromptDefault">Встроенный промпт</string>
+    <string name="NexusDictationResetPrompt">Сбросить на встроенный</string>
+    <string name="NexusDictationSecretChatBlocked">Облачная AI-очистка отключена в секретных чатах.</string>
+    <string name="NexusDictationNotConfigured">Укажите API-ключ, HTTPS URL и модель в настройках умной диктовки.</string>
+</resources>

@@ -65,8 +65,8 @@ public class PagedGalleryIndexTest {
         setStatic("quickSignal", null);
         setStatic("sharedDirty", false);
         setStatic("needsIncrementalSync", false);
-        setStatic("sharedIndexGeneration", -1L);
         setStatic("pendingMediaStoreChange", null);
+        PagedGalleryIndex.volumeCheckpointReader = null;
         MediaController.allMediaAlbums.clear();
         MediaController.allPhotoAlbums.clear();
         MediaController.allMediaAlbumEntry = null;
@@ -388,6 +388,7 @@ public class PagedGalleryIndexTest {
         try {
             assertTrue(provider.entered.await(5, TimeUnit.SECONDS));
             assertTrue((Boolean) invoke(index, "removeMediaEntry", "external", 10));
+            removed.dateTaken = 30;
             assertTrue((Boolean) invoke(index, "applyMediaEntry", removed));
         } finally {
             provider.release.countDown();
@@ -668,6 +669,20 @@ public class PagedGalleryIndexTest {
         assertNotNull(full.getAllMedia().coverPhoto);
         assertNotNull(full.findAlbum(100, false).coverPhoto);
         assertEquals("Album_100", full.findAlbum(100, false).name);
+
+        // Story album descriptors must never allocate one PhotoEntry per row or query each bucket.
+        int queriesBeforeAlbums = provider.queries.get();
+        GalleryAlbums story = new GalleryAlbums();
+        story.update(full, false);
+        assertSame(full, story.index());
+        assertSame(full.getAllMedia(), story.album(story.allMedia));
+        assertEquals(500, story.album(story.allMedia).size());
+        for (MediaController.AlbumEntry album : story.mediaAlbums) {
+            assertTrue(album.photos.isEmpty());
+        }
+        story.update(full, true);
+        assertSame(full.getAllPhotos(), story.album(story.allMedia));
+        assertEquals(queriesBeforeAlbums, provider.queries.get());
 
         // Cache adoption transfers preloaded quick entries into the full index.
         MediaController.PhotoEntry cachedFromQuick = quick.getCachedPhoto(quick.getAllMedia(), 25);
@@ -1413,5 +1428,878 @@ public class PagedGalleryIndexTest {
 
         PagedGalleryIndex.onGalleryChanged(context, Uri.parse("content://media/external/images/media/42"));
         assertTrue(MediaController.isLegacyGalleryDirty());
+    }
+
+    @Test
+    public void preparedRemovalDoesNotMutateLiveAlbumPositionsUntilApplied() throws Exception {
+        MediaController.PhotoEntry e1 = entry(30, false);
+        MediaController.PhotoEntry e2 = entry(20, false);
+        MediaController.PhotoEntry e3 = entry(10, false);
+        PagedGalleryIndex index = index(e1, e2, e3);
+        Object originalPositions = field(index.getAllMedia(), "positions", Object.class);
+
+        Object prepared = index.prepareRemoval("external_primary", 20);
+        assertNotNull(prepared);
+        // Live album state must remain untouched during background preparation.
+        assertSame(originalPositions, field(index.getAllMedia(), "positions", Object.class));
+        assertEquals(3, index.getAllMedia().size());
+
+        // Applying on UI swaps compacted IntList in O(albums).
+        assertTrue((Boolean) invoke(index, "applyPreparedRemoval", prepared));
+        assertNotSame(originalPositions, field(index.getAllMedia(), "positions", Object.class));
+        assertEquals(2, index.getAllMedia().size());
+        assertEquals(30, index.getId(index.getAllMedia(), 0));
+        assertEquals(10, index.getId(index.getAllMedia(), 1));
+    }
+
+    @Test
+    public void applyMediaEntryRelocatesWhenBucketOrDateChanges() throws Exception {
+        MediaController.PhotoEntry e1 = entry(30, false);
+        e1.bucketId = 7;
+        e1.dateTaken = 100L;
+        MediaController.PhotoEntry e2 = entry(20, false);
+        e2.bucketId = 7;
+        e2.dateTaken = 50L;
+        PagedGalleryIndex index = index(e1, e2);
+        setField(index, "buckets", new int[]{7, 7});
+        setField(index, "types", new byte[]{1, 1});
+
+        // Update id=20 to move to bucket 99 and jump ahead in date (200L > 100L).
+        MediaController.PhotoEntry moved = entry(20, false);
+        moved.bucketId = 99;
+        moved.bucketName = "Moved";
+        moved.dateTaken = 200L;
+        assertTrue((Boolean) invoke(index, "applyMediaEntry", moved));
+
+        assertEquals(2, index.getAllMedia().size());
+        assertEquals("Relocated newer entry must sort before older entry", 20, index.getId(index.getAllMedia(), 0));
+        assertEquals(30, index.getId(index.getAllMedia(), 1));
+        assertEquals(1, index.findAlbum(7, false).size());
+        assertEquals(1, index.findAlbum(99, false).size());
+        assertEquals(20, index.getId(index.findAlbum(99, false), 0));
+    }
+
+    @Test
+    public void sessionIsolatesEditsAcrossPickersAndSurvivesLruEviction() throws Exception {
+        MediaController.PhotoEntry e1 = entry(101, false);
+        MediaController.PhotoEntry e2 = entry(102, false);
+        PagedGalleryIndex index = index(e1, e2);
+
+        PagedGalleryIndex.Session chatA = index.createSession();
+        PagedGalleryIndex.Session chatB = index.createSession();
+
+        MediaController.PhotoEntry a1 = chatA.getPhoto(index, index.getAllMedia(), 0, null);
+        MediaController.PhotoEntry b1 = chatB.getPhoto(index, index.getAllMedia(), 0, null);
+        assertNotNull(a1);
+        assertNotNull(b1);
+        assertNotSame("Two picker sessions must not share mutable PhotoEntry instances", a1, b1);
+
+        a1.caption = "Edited in Chat A";
+        a1.isCropped = true;
+        assertNull("Chat A edits must not leak into Chat B", b1.caption);
+        assertFalse(b1.isCropped);
+        assertNull("Chat A edits must not pollute global index cache", index.getCachedPhoto(index.getAllMedia(), 0).caption);
+
+        // Evict global LRU cache completely: Chat A's edited entry must remain intact.
+        field(index, "cache", LinkedHashMap.class).clear();
+        chatA.pin(a1);
+        MediaController.PhotoEntry a1Again = chatA.getPhoto(index, index.getAllMedia(), 0, null);
+        assertSame("Pinned/edited entry must survive global LRU eviction", a1, a1Again);
+        assertEquals("Edited in Chat A", a1Again.caption);
+
+        // Metadata update from MediaStore must preserve user edits.
+        MediaController.PhotoEntry refreshed = entry(101, false);
+        refreshed.size = 999999L;
+        chatA.onItemUpdated(refreshed);
+        assertEquals(999999L, a1Again.size);
+        assertEquals("Edited in Chat A", a1Again.caption);
+        assertTrue(a1Again.isCropped);
+
+        // Deletion purges entry from session.
+        chatA.onItemDeleted("external_primary", 101);
+        assertEquals(0, chatA.pinnedCount());
+
+        chatA.close();
+        chatB.close();
+    }
+
+    @Test
+    public void perVolumeGenerationSyncCommitsCheckpointOnlyAfterSuccess() throws Exception {
+        MediaController.PhotoEntry e1 = entry(10, false);
+        MediaController.PhotoEntry e2 = entry(20, false);
+        PagedGalleryIndex index = index(e1, e2);
+        HashMap<String, PagedGalleryIndex.VolumeCheckpoint> initialCp = new HashMap<>();
+        initialCp.put("external_primary", new PagedGalleryIndex.VolumeCheckpoint("v1", 100L));
+        setField(index, "volumeCheckpoints", initialCp);
+        setStatic("sharedIndex", index);
+
+        // Provider fails on delta query -> checkpoint must NOT advance and needsIncrementalSync must be set.
+        TestProvider failingProvider = new TestProvider();
+        failingProvider.failQuery = true;
+        ShadowContentResolver.registerProviderInternal("media", failingProvider);
+        PagedGalleryIndex.volumeCheckpointReader = ctx -> {
+            HashMap<String, PagedGalleryIndex.VolumeCheckpoint> next = new HashMap<>();
+            next.put("external_primary", new PagedGalleryIndex.VolumeCheckpoint("v1", 105L));
+            return next;
+        };
+
+        invoke(index, "checkForMissedChanges", context);
+        drainIndexBuildQueue();
+        assertEquals(100L, index.getVolumeCheckpointsCopy().get("external_primary").generation);
+        assertTrue("Failed sync must keep needsIncrementalSync=true", field(null, "needsIncrementalSync", Boolean.class));
+
+        // Now provider succeeds: returns id=30 as modified since gen 100, and live IDs = {10, 30} (20 deleted).
+        setStatic("needsIncrementalSync", false);
+        ContentProvider deltaProvider = new ContentProvider() {
+            @Override public boolean onCreate() { return true; }
+            @Override public Cursor query(Uri uri, String[] projection, String selection, String[] args, String order) {
+                MatrixCursor c = new MatrixCursor(projection);
+                if (selection != null && selection.contains("generation_modified")) {
+                    c.addRow(new Object[]{30, 1, 7, "Camera", 300L, 0L, 300L, "/media/30.jpg", "image/jpeg", 100, 100, 50L, 0L, 0, "external_primary"});
+                } else if (projection.length == 1 && "_id".equals(projection[0])) {
+                    c.addRow(new Object[]{10});
+                    c.addRow(new Object[]{30});
+                }
+                return c;
+            }
+            @Override public String getType(Uri uri) { return null; }
+            @Override public Uri insert(Uri uri, ContentValues values) { return null; }
+            @Override public int delete(Uri uri, String s, String[] a) { return 0; }
+            @Override public int update(Uri uri, ContentValues v, String s, String[] a) { return 0; }
+        };
+        ShadowContentResolver.registerProviderInternal("media", deltaProvider);
+
+        invoke(index, "checkForMissedChanges", context);
+        drainIndexBuildQueue();
+
+        assertEquals(105L, index.getVolumeCheckpointsCopy().get("external_primary").generation);
+        assertEquals(2, index.getAllMedia().size());
+        assertEquals(30, index.getId(index.getAllMedia(), 0));
+        assertEquals(10, index.getId(index.getAllMedia(), 1));
+    }
+
+    @Test
+    public void dbVersionChangeRescansOnlyAffectedVolume() throws Exception {
+        MediaController.PhotoEntry primary = entry(10, false);
+        MediaController.PhotoEntry sd = entry(20, false);
+        sd.mediaStoreUri = Uri.parse("content://media/sd-card/images/media/20");
+        PagedGalleryIndex index = index(primary, sd);
+        setField(index, "buckets", new int[]{7, 8});
+        setField(index, "types", new byte[]{1, 1});
+        HashMap<String, PagedGalleryIndex.VolumeCheckpoint> initialCp = new HashMap<>();
+        initialCp.put("external_primary", new PagedGalleryIndex.VolumeCheckpoint("v1", 50L));
+        initialCp.put("sd-card", new PagedGalleryIndex.VolumeCheckpoint("v1", 10L));
+        setField(index, "volumeCheckpoints", initialCp);
+        setStatic("sharedIndex", index);
+
+        // Only sd-card changes its DB version to v2; external_primary is untouched.
+        PagedGalleryIndex.volumeCheckpointReader = ctx -> {
+            HashMap<String, PagedGalleryIndex.VolumeCheckpoint> next = new HashMap<>();
+            next.put("external_primary", new PagedGalleryIndex.VolumeCheckpoint("v1", 50L));
+            next.put("sd-card", new PagedGalleryIndex.VolumeCheckpoint("v2", 1L));
+            return next;
+        };
+
+        ArrayList<String> queriedPaths = new ArrayList<>();
+        ContentProvider volumeProvider = new ContentProvider() {
+            @Override public boolean onCreate() { return true; }
+            @Override public Cursor query(Uri uri, String[] projection, String selection, String[] args, String order) {
+                queriedPaths.add(uri.toString());
+                MatrixCursor c = new MatrixCursor(projection);
+                if (uri.toString().contains("sd-card")) {
+                    // Replacement row on sd-card: id=99
+                    c.addRow(new Object[]{99, 1, 8, 999L, 0L, 999L, "sd-card"});
+                }
+                return c;
+            }
+            @Override public String getType(Uri uri) { return null; }
+            @Override public Uri insert(Uri uri, ContentValues values) { return null; }
+            @Override public int delete(Uri uri, String s, String[] a) { return 0; }
+            @Override public int update(Uri uri, ContentValues v, String s, String[] a) { return 0; }
+        };
+        ShadowContentResolver.registerProviderInternal("media", volumeProvider);
+
+        invoke(index, "checkForMissedChanges", context);
+        drainIndexBuildQueue();
+
+        PagedGalleryIndex updated = PagedGalleryIndex.current();
+        assertNotNull(updated);
+        assertNotSame(index, updated);
+        assertEquals(2, updated.getAllMedia().size());
+        assertEquals(99, updated.getId(updated.getAllMedia(), 0));
+        assertEquals(10, updated.getId(updated.getAllMedia(), 1));
+        assertEquals("v2", updated.getVolumeCheckpointsCopy().get("sd-card").version);
+        for (String queried : queriedPaths) {
+            assertFalse("Untouched external_primary must NOT be rescanned: " + queried, queried.contains("external_primary"));
+        }
+    }
+
+    @Test
+    public void tier3CompactKeyReconciliationRemovesDeletedRowsOffUiThread() throws Exception {
+        MediaController.PhotoEntry e1 = entry(10, false);
+        MediaController.PhotoEntry e2 = entry(20, false);
+        MediaController.PhotoEntry e3 = entry(30, false);
+        PagedGalleryIndex index = index(e1, e2, e3);
+        // No volumeCheckpoints (simulates API < 30 fallback to Tier 3).
+        setField(index, "volumeCheckpoints", null);
+        setStatic("sharedIndex", index);
+
+        ContentProvider compactProvider = new ContentProvider() {
+            @Override public boolean onCreate() { return true; }
+            @Override public Cursor query(Uri uri, String[] projection, String selection, String[] args, String order) {
+                MatrixCursor c = new MatrixCursor(projection);
+                // Only id=10 remains in MediaStore; 20 and 30 were bulk-deleted.
+                if (projection.length == 2) {
+                    c.addRow(new Object[]{10, "external_primary"});
+                } else {
+                    c.addRow(new Object[]{10});
+                }
+                return c;
+            }
+            @Override public String getType(Uri uri) { return null; }
+            @Override public Uri insert(Uri uri, ContentValues values) { return null; }
+            @Override public int delete(Uri uri, String s, String[] a) { return 0; }
+            @Override public int update(Uri uri, ContentValues v, String s, String[] a) { return 0; }
+        };
+        ShadowContentResolver.registerProviderInternal("media", compactProvider);
+
+        invoke(index, "checkForMissedChanges", context);
+        drainIndexBuildQueue();
+
+        assertEquals(1, index.getAllMedia().size());
+        assertEquals(10, index.getId(index.getAllMedia(), 0));
+    }
+
+    @Test
+    public void incrementalSyncStopsReadingCursorAtCapAndTriggersCompactRebuild() throws Exception {
+        MediaController.PhotoEntry e1 = entry(10, false);
+        PagedGalleryIndex index = index(e1);
+        setField(index, "buckets", new int[]{7});
+        setField(index, "types", new byte[]{1});
+        HashMap<String, PagedGalleryIndex.VolumeCheckpoint> initialCp = new HashMap<>();
+        initialCp.put("external_primary", new PagedGalleryIndex.VolumeCheckpoint("v1", 100L));
+        setField(index, "volumeCheckpoints", initialCp);
+        setStatic("sharedIndex", index);
+
+        PagedGalleryIndex.volumeCheckpointReader = ctx -> {
+            HashMap<String, PagedGalleryIndex.VolumeCheckpoint> next = new HashMap<>();
+            next.put("external_primary", new PagedGalleryIndex.VolumeCheckpoint("v1", 200L));
+            return next;
+        };
+
+        AtomicInteger modifiedRowsRead = new AtomicInteger();
+        AtomicInteger compactRescanCalls = new AtomicInteger();
+        ContentProvider bulkProvider = new ContentProvider() {
+            @Override public boolean onCreate() { return true; }
+            @Override public Cursor query(Uri uri, String[] projection, String selection, String[] args, String order) {
+                if (selection != null && selection.contains("generation_modified")) {
+                    // Simulate 5000 modified rows — cursor loop MUST stop at cap (2048 + 1 check).
+                    return new AbstractCursor() {
+                        @Override public int getCount() { return 5000; }
+                        @Override public String[] getColumnNames() { return projection; }
+                        @Override public boolean onMove(int oldPosition, int newPosition) {
+                            modifiedRowsRead.incrementAndGet();
+                            return true;
+                        }
+                        @Override public int getInt(int col) {
+                            int id = 1000 + getPosition();
+                            if (col == 0) return id;
+                            if (col == 1) return 1; // IMAGE
+                            if (col == 2) return 7;
+                            return 100;
+                        }
+                        @Override public long getLong(int col) { return 5000L + getPosition(); }
+                        @Override public String getString(int col) {
+                            if (col == 3) return "Camera";
+                            if (col == 7) return "/media/" + (1000 + getPosition()) + ".jpg";
+                            if (col == 8) return "image/jpeg";
+                            if (col == 14) return "external_primary";
+                            return "";
+                        }
+                        @Override public short getShort(int col) { return 0; }
+                        @Override public float getFloat(int col) { return 0; }
+                        @Override public double getDouble(int col) { return 0; }
+                        @Override public boolean isNull(int col) { return false; }
+                    };
+                }
+                if (selection != null && selection.contains("_id IN (")) {
+                    MatrixCursor covers = new MatrixCursor(projection);
+                    covers.addRow(new Object[]{777, 1, 7, "/media/777.jpg", 999L, 0L, 0, 0L, 100, 100, 10L, "Camera", "external_primary"});
+                    return covers;
+                }
+                // Compact rescan query (7 columns, no generation_modified)
+                compactRescanCalls.incrementAndGet();
+                MatrixCursor compact = new MatrixCursor(projection);
+                compact.addRow(new Object[]{777, 1, 7, 999L, 0L, 999L, "external_primary"});
+                return compact;
+            }
+            @Override public String getType(Uri uri) { return null; }
+            @Override public Uri insert(Uri uri, ContentValues values) { return null; }
+            @Override public int delete(Uri uri, String s, String[] a) { return 0; }
+            @Override public int update(Uri uri, ContentValues v, String s, String[] a) { return 0; }
+        };
+        ShadowContentResolver.registerProviderInternal("media", bulkProvider);
+
+        invoke(index, "checkForMissedChanges", context);
+        drainIndexBuildQueue();
+
+        assertTrue("Cursor loop must stop at 2048 cap, read=" + modifiedRowsRead.get(), modifiedRowsRead.get() <= 2050);
+        assertEquals("Exceeding cap must trigger compact background rescan", 1, compactRescanCalls.get());
+        PagedGalleryIndex rebuilt = PagedGalleryIndex.current();
+        assertNotNull(rebuilt);
+        assertNotSame(index, rebuilt);
+        assertEquals(1, rebuilt.getAllMedia().size());
+        assertEquals(777, rebuilt.getId(rebuilt.getAllMedia(), 0));
+    }
+
+    @Test
+    public void incrementalSyncSkipsVolumeIdScanWhenRowCountMatches() throws Exception {
+        MediaController.PhotoEntry e1 = entry(10, false);
+        MediaController.PhotoEntry e2 = entry(20, false);
+        PagedGalleryIndex index = index(e1, e2);
+        HashMap<String, PagedGalleryIndex.VolumeCheckpoint> initialCp = new HashMap<>();
+        initialCp.put("external_primary", new PagedGalleryIndex.VolumeCheckpoint("v1", 100L));
+        setField(index, "volumeCheckpoints", initialCp);
+        setStatic("sharedIndex", index);
+
+        PagedGalleryIndex.volumeCheckpointReader = ctx -> {
+            HashMap<String, PagedGalleryIndex.VolumeCheckpoint> next = new HashMap<>();
+            next.put("external_primary", new PagedGalleryIndex.VolumeCheckpoint("v1", 101L));
+            return next;
+        };
+
+        AtomicInteger idCursorMoves = new AtomicInteger();
+        ContentProvider addOnlyProvider = new ContentProvider() {
+            @Override public boolean onCreate() { return true; }
+            @Override public Cursor query(Uri uri, String[] projection, String selection, String[] args, String order) {
+                if (selection != null && selection.contains("generation_modified")) {
+                    MatrixCursor c = new MatrixCursor(projection);
+                    c.addRow(new Object[]{30, 1, 7, "Camera", 300L, 0L, 300L, "/media/30.jpg", "image/jpeg", 100, 100, 50L, 0L, 0, "external_primary"});
+                    return c;
+                }
+                // Count is 3 == known(2) + newAdded(1): cursor rows must NOT be iterated.
+                return new AbstractCursor() {
+                    @Override public int getCount() { return 3; }
+                    @Override public String[] getColumnNames() { return projection; }
+                    @Override public boolean onMove(int oldPosition, int newPosition) {
+                        idCursorMoves.incrementAndGet();
+                        return true;
+                    }
+                    @Override public int getInt(int col) { return (getPosition() + 1) * 10; }
+                    @Override public String getString(int col) { return ""; }
+                    @Override public short getShort(int col) { return 0; }
+                    @Override public long getLong(int col) { return 0; }
+                    @Override public float getFloat(int col) { return 0; }
+                    @Override public double getDouble(int col) { return 0; }
+                    @Override public boolean isNull(int col) { return false; }
+                };
+            }
+            @Override public String getType(Uri uri) { return null; }
+            @Override public Uri insert(Uri uri, ContentValues values) { return null; }
+            @Override public int delete(Uri uri, String s, String[] a) { return 0; }
+            @Override public int update(Uri uri, ContentValues v, String s, String[] a) { return 0; }
+        };
+        ShadowContentResolver.registerProviderInternal("media", addOnlyProvider);
+
+        invoke(index, "checkForMissedChanges", context);
+        drainIndexBuildQueue();
+
+        assertEquals("Routine add-only sync must not iterate full volume _id cursor", 0, idCursorMoves.get());
+        assertEquals(3, index.getAllMedia().size());
+        assertEquals(30, index.getId(index.getAllMedia(), 0));
+    }
+
+    @Test
+    public void applyPreparedRemovalReEnqueuesOffUiThreadOnVersionMismatch() throws Exception {
+        MediaController.PhotoEntry e1 = entry(30, false);
+        MediaController.PhotoEntry e2 = entry(20, false);
+        MediaController.PhotoEntry e3 = entry(10, false);
+        PagedGalleryIndex index = index(e1, e2, e3);
+
+        Object prepared = index.prepareRemoval("external_primary", 20);
+        assertNotNull(prepared);
+
+        // Simulate a concurrent structural mutation before applyPreparedRemoval runs on UI.
+        int currentVersion = field(index, "structuralVersion", Integer.class);
+        setField(index, "structuralVersion", currentVersion + 1);
+
+        // Must NOT run O(N) synchronously on UI thread: returns false immediately and leaves live album intact.
+        assertFalse((Boolean) invoke(index, "applyPreparedRemoval", prepared));
+        assertEquals(3, index.getAllMedia().size());
+
+        // Once background indexBuildQueue finishes re-preparing and posts back to UI, removal is applied.
+        drainIndexBuildQueue();
+        assertEquals(2, index.getAllMedia().size());
+        assertEquals(30, index.getId(index.getAllMedia(), 0));
+        assertEquals(10, index.getId(index.getAllMedia(), 1));
+    }
+
+    @Test
+    public void historicalPhotoUpdateDoesNotJumpAboveNewerBasePhotos() throws Exception {
+        MediaController.PhotoEntry photo2026 = entry(30, false);
+        photo2026.bucketId = 7;
+        photo2026.dateTaken = 2000L;
+        MediaController.PhotoEntry photo2022 = entry(20, false);
+        photo2022.bucketId = 7;
+        photo2022.dateTaken = 1000L;
+        PagedGalleryIndex index = index(photo2026, photo2022);
+        setField(index, "buckets", new int[]{7, 7});
+        setField(index, "types", new byte[]{1, 1});
+
+        // Relocate/update the 2022 photo (bucket changes and date changes to 1050L, still < 2000L).
+        MediaController.PhotoEntry updated2022 = entry(20, false);
+        updated2022.bucketId = 99;
+        updated2022.bucketName = "Archive";
+        updated2022.dateTaken = 1050L;
+        updated2022.size = 77777L;
+
+        assertFalse((Boolean) invoke(index, "applyMediaEntry", updated2022));
+        // 2026 photo must remain at index 0; 2022 photo must NOT be promoted into recentEntries above it.
+        assertEquals(2, index.getAllMedia().size());
+        assertEquals(30, index.getId(index.getAllMedia(), 0));
+        assertEquals(20, index.getId(index.getAllMedia(), 1));
+        assertEquals(77777L, index.getCachedPhoto(index.getAllMedia(), 1).size);
+        assertTrue("Historical relocation must schedule background rebuild", field(null, "sharedDirty", Boolean.class));
+    }
+
+    @Test
+    public void sessionUpdatesIsVideoAndInvalidatesOnDbVersionChange() throws Exception {
+        MediaController.PhotoEntry primary = entry(10, false);
+        MediaController.PhotoEntry sd = entry(20, false);
+        sd.mediaStoreUri = Uri.parse("content://media/sd-card/images/media/20");
+        PagedGalleryIndex idx1 = index(primary, sd);
+        HashMap<String, PagedGalleryIndex.VolumeCheckpoint> cp1 = new HashMap<>();
+        cp1.put("external_primary", new PagedGalleryIndex.VolumeCheckpoint("v1", 10L));
+        cp1.put("sd-card", new PagedGalleryIndex.VolumeCheckpoint("v1", 5L));
+        setField(idx1, "volumeCheckpoints", cp1);
+
+        PagedGalleryIndex.Session session = idx1.createSession();
+        MediaController.PhotoEntry sPrimary = session.getPhoto(idx1, idx1.getAllMedia(), 0, null);
+        MediaController.PhotoEntry sSd = session.getPhoto(idx1, idx1.getAllMedia(), 1, null);
+        assertNotNull(sPrimary);
+        assertNotNull(sSd);
+        assertFalse(sPrimary.isVideo);
+        session.pin(sPrimary);
+        session.pin(sSd);
+
+        // onItemUpdated must propagate isVideo changes.
+        MediaController.PhotoEntry updatedPrimary = entry(10, true);
+        updatedPrimary.mediaStoreUri = primary.mediaStoreUri;
+        updatedPrimary.duration = 42;
+        session.onItemUpdated(updatedPrimary);
+        assertTrue("Session.onItemUpdated must update isVideo", sPrimary.isVideo);
+        assertEquals(42, sPrimary.duration);
+
+        // Now sd-card DB version changes from v1 -> v2 (IDs can be reused), while external_primary stays v1.
+        MediaController.PhotoEntry sdReused = entry(20, true);
+        sdReused.mediaStoreUri = Uri.parse("content://media/sd-card/video/media/20");
+        sdReused.path = "/sd/new_video_20.mp4";
+        PagedGalleryIndex idx2 = index(primary, sdReused);
+        HashMap<String, PagedGalleryIndex.VolumeCheckpoint> cp2 = new HashMap<>();
+        cp2.put("external_primary", new PagedGalleryIndex.VolumeCheckpoint("v1", 10L));
+        cp2.put("sd-card", new PagedGalleryIndex.VolumeCheckpoint("v2", 1L));
+        setField(idx2, "volumeCheckpoints", cp2);
+
+        MediaController.PhotoEntry primaryAfter = session.getPhoto(idx2, idx2.getAllMedia(), 0, null);
+        MediaController.PhotoEntry sdAfter = session.getPhoto(idx2, idx2.getAllMedia(), 1, null);
+        assertSame("Untouched volume pinned entry must be preserved", sPrimary, primaryAfter);
+        assertNotSame("DB version change must invalidate cached/pinned entries for that volume", sSd, sdAfter);
+        assertEquals("/sd/new_video_20.mp4", sdAfter.path);
+        assertTrue(sdAfter.isVideo);
+
+        session.close();
+    }
+
+    @Test
+    public void sessionBoundsNonSelectedPinnedEntriesAndTrimsOnMemoryPressure() throws Exception {
+        MediaController.PhotoEntry[] entries = new MediaController.PhotoEntry[100];
+        for (int i = 0; i < entries.length; i++) {
+            entries[i] = entry(1000 - i, false);
+        }
+        PagedGalleryIndex idx = index(entries);
+        setStatic("sharedIndex", idx);
+
+        PagedGalleryIndex.Session session = idx.createSession();
+        // Explicitly pin (select) entry 0.
+        MediaController.PhotoEntry selected = session.getPhoto(idx, idx.getAllMedia(), 0, null);
+        selected.caption = "Selected";
+        session.pin(selected);
+
+        // Pin then unpin 80 edited entries (non-selected edited entries should be capped at 64).
+        for (int i = 1; i <= 80; i++) {
+            MediaController.PhotoEntry edited = session.getPhoto(idx, idx.getAllMedia(), i, null);
+            edited.caption = "Draft " + i;
+            session.pin(edited);
+            session.unpin(edited);
+        }
+        assertTrue("Non-selected pinned entries must be bounded (1 selected + <=64 non-selected), got " + session.pinnedCount(),
+                session.pinnedCount() <= 1 + PagedGalleryIndex.Session.MAX_NON_SELECTED_PINNED_ENTRIES);
+        assertSame("Explicitly selected entry must remain pinned", selected, session.getCachedPhoto(idx, idx.getAllMedia(), 0));
+
+        // Simulate critical memory trim while gallery is visible: evicts non-selected pinned entries, keeps selected.
+        PagedGalleryIndex.Listener visibleListener = new PagedGalleryIndex.Listener() {
+            @Override public void onIndexReady(PagedGalleryIndex index) {}
+            @Override public void onPageReady() {}
+            @Override public boolean isGalleryVisible() { return true; }
+        };
+        PagedGalleryIndex.requestShared(context, visibleListener);
+        try {
+            PagedGalleryIndex.onTrimMemory(ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL);
+            assertEquals("Critical memory trim must evict non-selected pinned entries while preserving selected", 1, session.pinnedCount());
+            assertSame(selected, session.getCachedPhoto(idx, idx.getAllMedia(), 0));
+        } finally {
+            PagedGalleryIndex.removeSharedListener(visibleListener);
+            session.close();
+        }
+    }
+
+    @Test
+    public void photoKeySeparatesIdenticalIdsAcrossVolumes() throws Exception {
+        MediaController.PhotoEntry primary = entry(42, false);
+        MediaController.PhotoEntry sd1 = entry(42, false);
+        sd1.mediaStoreUri = Uri.parse("content://media/abcd-1234/images/media/42");
+        MediaController.PhotoEntry sd2 = entry(42, false);
+        sd2.mediaStoreUri = Uri.parse("content://media/efgh-5678/images/media/42");
+
+        Integer kPrimary = PagedGalleryIndex.photoKey(primary);
+        Integer kSd1 = PagedGalleryIndex.photoKey(sd1);
+        Integer kSd2 = PagedGalleryIndex.photoKey(sd2);
+
+        assertEquals(Integer.valueOf(42), kPrimary);
+        assertNotNull(kSd1);
+        assertNotNull(kSd2);
+        assertNotEquals("Same numeric ID on SD card must not collide with primary volume", kPrimary, kSd1);
+        assertNotEquals("Same numeric ID on two different SD cards must not collide", kSd1, kSd2);
+        assertNotEquals(Integer.valueOf(-1), kSd1);
+        assertNotEquals(Integer.valueOf(0), kSd1);
+
+        PagedGalleryIndex idx = index(primary, sd1);
+        assertEquals(kPrimary, idx.getPhotoKey(idx.getAllMedia(), 0));
+        assertEquals(kSd1, idx.getPhotoKey(idx.getAllMedia(), 1));
+    }
+
+    @Test
+    public void sdCardPhotoKeySelectionRoundTripAndNullGuard() throws Exception {
+        MediaController.PhotoEntry primary = entry(42, false);
+        MediaController.PhotoEntry sd = entry(42, false);
+        sd.mediaStoreUri = Uri.parse("content://media/abcd-1234/images/media/42");
+        sd.path = "/storage/abcd-1234/DCIM/42.jpg";
+
+        PagedGalleryIndex idx = index(primary, sd);
+        Integer kPrimary = PagedGalleryIndex.photoKey(primary);
+        Integer kSd = PagedGalleryIndex.photoKey(sd);
+        assertNotNull(kPrimary);
+        assertNotNull(kSd);
+        assertNotEquals(kPrimary, kSd);
+        assertEquals(kSd, idx.getPhotoKey(idx.getAllMedia(), 1));
+        assertNull(PagedGalleryIndex.photoKey((MediaController.PhotoEntry) null));
+
+        // Simulate PhotoPickerActivity / ChatAttachAlertPhotoLayoutPreview selection toggle round-trip.
+        HashMap<Object, Object> selectedPhotos = new HashMap<>();
+        ArrayList<Object> selectedPhotosOrder = new ArrayList<>();
+
+        // Select both primary and SD entries sharing raw imageId=42.
+        selectedPhotos.put(kPrimary, primary);
+        selectedPhotosOrder.add(kPrimary);
+        selectedPhotos.put(kSd, sd);
+        selectedPhotosOrder.add(kSd);
+
+        assertEquals(2, selectedPhotos.size());
+        assertEquals(2, selectedPhotosOrder.size());
+        assertSame(primary, selectedPhotos.get(idx.getPhotoKey(idx.getAllMedia(), 0)));
+        assertSame(sd, selectedPhotos.get(idx.getPhotoKey(idx.getAllMedia(), 1)));
+
+        // Uncheck SD entry using photoKey: must remove only SD entry, never touch primary.
+        Object sdKey = PagedGalleryIndex.photoKey(sd);
+        int orderIdx = selectedPhotosOrder.indexOf(sdKey);
+        assertEquals(1, orderIdx);
+        selectedPhotosOrder.remove(orderIdx);
+        selectedPhotos.remove(sdKey);
+        assertEquals(1, selectedPhotos.size());
+        assertTrue(selectedPhotos.containsKey(kPrimary));
+        assertFalse(selectedPhotos.containsKey(kSd));
+
+        // Re-check SD entry: must re-add under composite key, never create duplicate raw-ID entry.
+        selectedPhotos.put(sdKey, sd);
+        selectedPhotosOrder.add(sdKey);
+        assertEquals(2, selectedPhotosOrder.size());
+        assertEquals(1, selectedPhotosOrder.indexOf(sdKey));
+        assertFalse("Raw imageId must only appear once (for primary)", selectedPhotosOrder.indexOf(42) != selectedPhotosOrder.lastIndexOf(42));
+    }
+
+    @Test
+    public void adoptCachedEntriesSkipsVolumesWithChangedOrMissingDbVersion() throws Exception {
+        MediaController.PhotoEntry oldPrimary = entry(10, false);
+        oldPrimary.path = "/primary/old_10.jpg";
+        MediaController.PhotoEntry oldSd = entry(20, false);
+        oldSd.mediaStoreUri = Uri.parse("content://media/sd-card/images/media/20");
+        oldSd.path = "/sd/stale_20.jpg";
+
+        PagedGalleryIndex oldIdx = index(oldPrimary, oldSd);
+        HashMap<String, PagedGalleryIndex.VolumeCheckpoint> oldCp = new HashMap<>();
+        oldCp.put("external_primary", new PagedGalleryIndex.VolumeCheckpoint("v1", 10L));
+        oldCp.put("sd-card", new PagedGalleryIndex.VolumeCheckpoint("v1", 5L));
+        setField(oldIdx, "volumeCheckpoints", oldCp);
+
+        // New index after sd-card DB rebuild (v1 -> v2) where _ID=20 was reused for a different file.
+        MediaController.PhotoEntry newPrimary = entry(10, false);
+        MediaController.PhotoEntry newSdReused = entry(20, false);
+        newSdReused.mediaStoreUri = Uri.parse("content://media/sd-card/images/media/20");
+        PagedGalleryIndex rebuilt = index(newPrimary, newSdReused);
+        field(rebuilt, "cache", LinkedHashMap.class).clear();
+        HashMap<String, PagedGalleryIndex.VolumeCheckpoint> newCp = new HashMap<>();
+        newCp.put("external_primary", new PagedGalleryIndex.VolumeCheckpoint("v1", 10L));
+        newCp.put("sd-card", new PagedGalleryIndex.VolumeCheckpoint("v2", 1L));
+        setField(rebuilt, "volumeCheckpoints", newCp);
+
+        rebuilt.adoptCachedEntries(oldIdx);
+
+        assertSame("Same DB version volume should adopt cached entry",
+                oldPrimary, rebuilt.getCachedPhoto(rebuilt.getAllMedia(), 0));
+        assertNull("Changed DB version volume must NOT adopt stale cached entry for reused _ID",
+                rebuilt.getCachedPhoto(rebuilt.getAllMedia(), 1));
+
+        // A mass rename can change generation without replacing the database.
+        field(rebuilt, "cache", LinkedHashMap.class).clear();
+        newCp.put("external_primary", new PagedGalleryIndex.VolumeCheckpoint("v1", 12L));
+        rebuilt.adoptCachedEntries(oldIdx);
+        assertNull(rebuilt.getCachedPhoto(rebuilt.getAllMedia(), 0));
+
+        // Missing checkpoint in rebuilt index must also refuse adoption.
+        PagedGalleryIndex rebuiltMissingCp = index(newPrimary, newSdReused);
+        field(rebuiltMissingCp, "cache", LinkedHashMap.class).clear();
+        setField(rebuiltMissingCp, "volumeCheckpoints", null);
+        rebuiltMissingCp.adoptCachedEntries(oldIdx);
+        assertNull(rebuiltMissingCp.getCachedPhoto(rebuiltMissingCp.getAllMedia(), 0));
+        assertNull(rebuiltMissingCp.getCachedPhoto(rebuiltMissingCp.getAllMedia(), 1));
+    }
+
+    @Test
+    public void preparedRemovalCannotCrossIndexesWithEqualStructuralVersion() throws Exception {
+        PagedGalleryIndex old = index(entry(20, false), entry(10, false));
+        PagedGalleryIndex replacement = index(entry(10, false), entry(20, false));
+        Object prepared = old.prepareRemoval("external_primary", 20);
+        assertNotNull(prepared);
+        assertFalse((Boolean) invoke(replacement, "applyPreparedRemoval", prepared));
+        assertEquals(1, replacement.findPosition(replacement.getAllMedia(), entry(20, false)));
+        assertEquals(2, old.getAllMedia().size());
+    }
+
+    @Test
+    public void selectionSurvivesQuickPreviewAndDropsDeletedOrReusedRowsOnly() throws Exception {
+        MediaController.PhotoEntry primary = entry(42, false);
+        MediaController.PhotoEntry sd = entry(42, false);
+        sd.mediaStoreUri = Uri.parse("content://media/abcd-1234/images/media/42");
+        MediaController.PhotoEntry camera = entry(-3, false);
+        camera.mediaStoreUri = null;
+        PagedGalleryIndex.Session session = new PagedGalleryIndex.Session();
+        HashMap<Object, Object> selected = new HashMap<>();
+        ArrayList<Object> order = new ArrayList<>();
+        for (MediaController.PhotoEntry photo : Arrays.asList(sd, camera, primary)) {
+            Integer key = PagedGalleryIndex.photoKey(photo);
+            selected.put(key, photo);
+            order.add(key);
+            session.pin(photo);
+        }
+        PagedGalleryIndex quick = index(primary);
+        setField(quick, "partial", true);
+        assertFalse(session.reconcileSelection(quick, selected, order));
+        assertEquals(3, order.size());
+
+        PagedGalleryIndex full = index(primary);
+        HashMap<String, PagedGalleryIndex.VolumeCheckpoint> versions = new HashMap<>();
+        versions.put("external_primary", new PagedGalleryIndex.VolumeCheckpoint("v1", 10L));
+        setField(full, "volumeCheckpoints", versions);
+        assertTrue(session.reconcileSelection(full, selected, order));
+        session.onIndexUpdated(full);
+        assertEquals(Arrays.asList(-3, 42), order);
+        assertSame(primary, selected.get(42));
+        assertEquals(2, session.pinnedCount());
+
+        PagedGalleryIndex replaced = index(entry(42, false));
+        HashMap<String, PagedGalleryIndex.VolumeCheckpoint> next = new HashMap<>();
+        next.put("external_primary", new PagedGalleryIndex.VolumeCheckpoint("v2", 1L));
+        setField(replaced, "volumeCheckpoints", next);
+        assertTrue(session.reconcileSelection(replaced, selected, order));
+        assertEquals(Arrays.asList(-3), order);
+        assertSame(camera, selected.get(-3));
+        session.close();
+    }
+
+    @Test
+    public void massDeletionSuppressesPerItemSpamAndRebuildsAboveThreshold() throws Exception {
+        // 1. Medium batch (150 deleted, > 128 and <= 2048): batch removal + single pagedGalleryIndexDidLoad, 0 per-item spam.
+        MediaController.PhotoEntry[] mediumEntries = new MediaController.PhotoEntry[160];
+        for (int i = 0; i < 160; i++) {
+            mediumEntries[i] = entry(160 - i, false);
+        }
+        PagedGalleryIndex mediumIdx = index(mediumEntries);
+        setField(mediumIdx, "volumeCheckpoints", null);
+        setStatic("sharedIndex", mediumIdx);
+
+        AtomicInteger deletedNotifs = new AtomicInteger();
+        AtomicInteger didLoadNotifs = new AtomicInteger();
+        AtomicReference<Object[]> batchArgs = new AtomicReference<>();
+        NotificationCenter.NotificationCenterDelegate delegate = (id, account, args) -> {
+            if (id == NotificationCenter.pagedGalleryItemDeleted) {
+                deletedNotifs.incrementAndGet();
+            } else if (id == NotificationCenter.pagedGalleryIndexDidLoad) {
+                batchArgs.set(args);
+                didLoadNotifs.incrementAndGet();
+            }
+        };
+        NotificationCenter.getGlobalInstance().addObserver(delegate, NotificationCenter.pagedGalleryItemDeleted);
+        NotificationCenter.getGlobalInstance().addObserver(delegate, NotificationCenter.pagedGalleryIndexDidLoad);
+        try {
+            ContentProvider mediumProvider = new ContentProvider() {
+                @Override public boolean onCreate() { return true; }
+                @Override public Cursor query(Uri uri, String[] projection, String selection, String[] args, String order) {
+                    MatrixCursor c = new MatrixCursor(projection);
+                    // Only IDs 1..10 remain; 150 items were deleted.
+                    for (int id = 1; id <= 10; id++) {
+                        if (projection.length == 2) {
+                            c.addRow(new Object[]{id, "external_primary"});
+                        } else {
+                            c.addRow(new Object[]{id});
+                        }
+                    }
+                    return c;
+                }
+                @Override public String getType(Uri uri) { return null; }
+                @Override public Uri insert(Uri uri, ContentValues values) { return null; }
+                @Override public int delete(Uri uri, String s, String[] a) { return 0; }
+                @Override public int update(Uri uri, ContentValues v, String s, String[] a) { return 0; }
+            };
+            ShadowContentResolver.registerProviderInternal("media", mediumProvider);
+
+            invoke(mediumIdx, "checkForMissedChanges", context);
+            drainIndexBuildQueue();
+
+            assertEquals("Medium deletion must apply batch removal", 10, mediumIdx.getAllMedia().size());
+            assertEquals("Medium deletion (>128) must NOT spam per-item pagedGalleryItemDeleted", 0, deletedNotifs.get());
+            assertEquals("Medium deletion (>128) must post a single pagedGalleryIndexDidLoad", 1, didLoadNotifs.get());
+
+            assertSame(mediumIdx, batchArgs.get()[0]);
+            assertTrue("The picker must consume the actual in-place batch event",
+                    org.telegram.ui.Components.ChatAttachAlertPhotoLayout.shouldReloadOnIndexDidLoad(batchArgs.get(), mediumIdx));
+
+            // 2. Large batch (2050 deleted, > 2048): triggers compact background rebuild instead of UI-thread removal loop.
+            deletedNotifs.set(0);
+            didLoadNotifs.set(0);
+            MediaController.PhotoEntry[] largeEntries = new MediaController.PhotoEntry[2055];
+            for (int i = 0; i < largeEntries.length; i++) {
+                largeEntries[i] = entry(largeEntries.length - i, false);
+            }
+            PagedGalleryIndex largeIdx = index(largeEntries);
+            setField(largeIdx, "volumeCheckpoints", null);
+            setStatic("sharedIndex", largeIdx);
+            setStatic("sharedDirty", false);
+            // Set an active sharedSignal so triggerCompactBackgroundRebuild marks sharedDirty and schedules refresh without racing.
+            setStatic("sharedSignal", new CancellationSignal());
+
+            ContentProvider largeProvider = new ContentProvider() {
+                @Override public boolean onCreate() { return true; }
+                @Override public Cursor query(Uri uri, String[] projection, String selection, String[] args, String order) {
+                    MatrixCursor c = new MatrixCursor(projection);
+                    // Only IDs 1..5 remain; 2050 items deleted (> 2048 threshold).
+                    for (int id = 1; id <= 5; id++) {
+                        if (projection.length == 2) {
+                            c.addRow(new Object[]{id, "external_primary"});
+                        } else {
+                            c.addRow(new Object[]{id});
+                        }
+                    }
+                    return c;
+                }
+                @Override public String getType(Uri uri) { return null; }
+                @Override public Uri insert(Uri uri, ContentValues values) { return null; }
+                @Override public int delete(Uri uri, String s, String[] a) { return 0; }
+                @Override public int update(Uri uri, ContentValues v, String s, String[] a) { return 0; }
+            };
+            ShadowContentResolver.registerProviderInternal("media", largeProvider);
+
+            invoke(largeIdx, "checkForMissedChanges", context);
+            drainIndexBuildQueue();
+
+            assertEquals("Large deletion (>2048) must NOT spam per-item pagedGalleryItemDeleted", 0, deletedNotifs.get());
+            assertTrue("Large deletion (>2048) must trigger compact background rebuild", field(null, "sharedDirty", Boolean.class));
+            assertEquals("Large deletion must not mutate old index synchronously on UI thread", 2055, largeIdx.getAllMedia().size());
+        } finally {
+            NotificationCenter.getGlobalInstance().removeObserver(delegate, NotificationCenter.pagedGalleryItemDeleted);
+            NotificationCenter.getGlobalInstance().removeObserver(delegate, NotificationCenter.pagedGalleryIndexDidLoad);
+            Runnable pending = field(null, "pendingSharedRefresh", Runnable.class);
+            if (pending != null) {
+                AndroidUtilities.cancelRunOnUIThread(pending);
+                setStatic("pendingSharedRefresh", null);
+            }
+            setStatic("sharedSignal", null);
+        }
+    }
+
+    @Test
+    public void relocationStructuralVersionMismatchDefersCleanlyWithoutSyncRemoval() throws Exception {
+        MediaController.PhotoEntry e1 = entry(30, false);
+        e1.bucketId = 1;
+        e1.dateTaken = 3000L;
+        MediaController.PhotoEntry e2 = entry(20, false);
+        e2.bucketId = 1;
+        e2.dateTaken = 2000L;
+        MediaController.PhotoEntry e3 = entry(10, false);
+        e3.bucketId = 1;
+        e3.dateTaken = 1000L;
+
+        PagedGalleryIndex idx = index(e1, e2, e3);
+        setStatic("sharedIndex", idx);
+
+        // Prepare relocation removal for id=20 at structuralVersion=V.
+        Object staleReloc = invoke(idx, "prepareRemoval", "external_primary", 20);
+        assertNotNull(staleReloc);
+
+        // Bump structuralVersion before applying relocation (simulating concurrent mutation).
+        int beforeVersion = field(idx, "structuralVersion", Integer.class);
+        setField(idx, "structuralVersion", beforeVersion + 1);
+
+        MediaController.PhotoEntry relocated = entry(20, false);
+        relocated.bucketId = 2;
+        relocated.dateTaken = 4000L;
+
+        AtomicInteger changedNotifs = new AtomicInteger();
+        NotificationCenter.NotificationCenterDelegate delegate = (id, account, args) -> {
+            if (id == NotificationCenter.pagedGalleryItemChanged) {
+                changedNotifs.incrementAndGet();
+            }
+        };
+        NotificationCenter.getGlobalInstance().addObserver(delegate, NotificationCenter.pagedGalleryItemChanged);
+        try {
+            Method applyRelocMethod = PagedGalleryIndex.class.getDeclaredMethod(
+                    "applyRelocatedMediaEntry", MediaController.PhotoEntry.class, staleReloc.getClass());
+            applyRelocMethod.setAccessible(true);
+            boolean appliedImmediately = (Boolean) applyRelocMethod.invoke(idx, relocated, staleReloc);
+
+            assertFalse("Stale PreparedRemoval must defer instead of synchronously mutating on UI thread", appliedImmediately);
+            assertSame("Relocated bucket must not be created synchronously before background retry", idx.getAllMedia(), idx.findAlbum(2, false));
+            assertEquals("No itemChanged notification before deferred retry completes", 0, changedNotifs.get());
+
+            // Drain background retry queue and UI looper: removal + re-insertion should now complete cleanly.
+            drainIndexBuildQueue();
+
+            PagedGalleryIndex.Album relocatedAlbum = idx.findAlbum(2, false);
+            assertNotSame("Relocated bucket must exist after deferred retry", idx.getAllMedia(), relocatedAlbum);
+            assertEquals(2, relocatedAlbum.bucketId);
+            assertEquals(1, relocatedAlbum.size());
+            assertEquals(20, idx.getId(idx.getAllMedia(), 0));
+            assertEquals(3, idx.getAllMedia().size());
+            assertEquals("Deferred retry must emit pagedGalleryItemChanged once", 1, changedNotifs.get());
+        } finally {
+            NotificationCenter.getGlobalInstance().removeObserver(delegate, NotificationCenter.pagedGalleryItemChanged);
+        }
+    }
+
+    private void drainIndexBuildQueue() throws Exception {
+        DispatchQueue queue = field(null, "indexBuildQueue", DispatchQueue.class);
+        CountDownLatch finished = new CountDownLatch(1);
+        queue.postRunnable(finished::countDown);
+        assertTrue("indexBuildQueue did not finish", finished.await(5, TimeUnit.SECONDS));
+        shadowOf(Looper.getMainLooper()).idle();
     }
 }

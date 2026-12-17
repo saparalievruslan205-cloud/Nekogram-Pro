@@ -1,0 +1,100 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="NexusBubbleStudioTitle">Nexus Bubble Studio</string>
+    <string name="NexusBubbleStudioDesc">Декоративные таблички сообщений, стикеры, рамки и рисунки</string>
+
+    <string name="NexusBubbleEnable">Включить свои таблички</string>
+    <string name="NexusBubbleSameForBoth">Одинаково для исходящих и входящих</string>
+    <string name="NexusBubbleTabOutgoing">Исходящие</string>
+    <string name="NexusBubbleTabIncoming">Входящие</string>
+
+    <string name="NexusBubblePreviewIncoming">Привет! Посмотри, какие таблички сообщений</string>
+    <string name="NexusBubblePreviewOutgoing">Выглядит потрясающе! Сделано в Bubble Studio</string>
+
+    <string name="NexusBubbleSectionPresets">Готовые пресеты</string>
+    <string name="NexusBubbleSectionShape">Форма</string>
+    <string name="NexusBubbleSectionFill">Заливка и прозрачность</string>
+    <string name="NexusBubbleSectionEffects">Рамка и эффекты</string>
+    <string name="NexusBubbleSectionDecor">Декор</string>
+    <string name="NexusBubbleSectionCustomMedia">Свой стикер, рамка и рисунок</string>
+    <string name="NexusBubbleSectionMyPresets">Мои пресеты и обмен</string>
+
+    <string name="NexusBubblePresetDefault">Стандарт</string>
+    <string name="NexusBubblePresetCapybara">Капибара</string>
+    <string name="NexusBubblePresetCatEars">Кошачьи ушки</string>
+    <string name="NexusBubblePresetWinter">Зимний</string>
+    <string name="NexusBubblePresetSakura">Сакура</string>
+    <string name="NexusBubblePresetPixelRpg">Пиксель-RPG</string>
+    <string name="NexusBubblePresetCyberHud">Кибер-HUD</string>
+    <string name="NexusBubblePresetGlass">Стекло</string>
+
+    <string name="NexusBubbleCornerRadius">Радиус углов</string>
+    <string name="NexusBubbleTailMode">Форма таблички</string>
+    <string name="NexusBubbleTailClassic">Классика</string>
+    <string name="NexusBubbleTailNone">Без хвостика</string>
+    <string name="NexusBubbleTailCapsule">Капсула</string>
+    <string name="NexusBubbleTailCutCorners">Скошенные углы</string>
+
+    <string name="NexusBubbleFillType">Тип заливки</string>
+    <string name="NexusBubbleFillTheme">Из темы</string>
+    <string name="NexusBubbleFillSolid">Сплошная</string>
+    <string name="NexusBubbleFillGradient">Градиент</string>
+    <string name="NexusBubbleFillGlass">Стекло</string>
+    <string name="NexusBubbleColorPrimary">Основной цвет</string>
+    <string name="NexusBubbleColorSecondary">Второй цвет</string>
+    <string name="NexusBubbleGradientAngle">Угол градиента</string>
+    <string name="NexusBubbleOpacity">Прозрачность</string>
+
+    <string name="NexusBubbleStrokeWidth">Толщина обводки</string>
+    <string name="NexusBubbleStrokeColor">Цвет обводки</string>
+    <string name="NexusBubbleGlow">Мягкое свечение</string>
+    <string name="NexusBubbleGlowColor">Цвет свечения</string>
+    <string name="NexusBubbleAccentStripe">Акцентная полоска сбоку</string>
+    <string name="NexusBubbleAccentStripeColor">Цвет полоски</string>
+    <string name="NexusBubbleShadow">Тень</string>
+
+    <string name="NexusBubbleOrnamentNone">Нет</string>
+
+    <string name="NexusBubblePickSticker">Загрузить PNG/WebP стикер</string>
+    <string name="NexusBubbleClearSticker">Убрать стикер</string>
+    <string name="NexusBubbleStickerAnchor">Позиция стикера</string>
+    <string name="NexusBubbleAnchorTopLeft">Сверху слева</string>
+    <string name="NexusBubbleAnchorTopRight">Сверху справа</string>
+    <string name="NexusBubbleAnchorTopCenter">Сверху по центру</string>
+    <string name="NexusBubbleAnchorBottomLeft">Снизу слева</string>
+    <string name="NexusBubbleAnchorBottomRight">Снизу справа</string>
+    <string name="NexusBubbleStickerSize">Размер стикера</string>
+    <string name="NexusBubbleStickerOffsetX">Сдвиг по X</string>
+    <string name="NexusBubbleStickerOffsetY">Сдвиг по Y</string>
+
+    <string name="NexusBubblePickFrame">Загрузить 9-slice рамку</string>
+    <string name="NexusBubbleClearFrame">Убрать рамку</string>
+    <string name="NexusBubbleFrameInset">Отступ углов рамки</string>
+
+    <string name="NexusBubbleDrawDoodle">Нарисовать на табличке</string>
+    <string name="NexusBubbleClearDoodle">Убрать рисунок</string>
+    <string name="NexusBubbleDoodleTitle">Рисование на табличке</string>
+    <string name="NexusBubbleDoodleBrushSize">Толщина кисти</string>
+    <string name="NexusBubbleDoodleEraser">Ластик</string>
+    <string name="NexusBubbleDoodleUndo">Отменить</string>
+    <string name="NexusBubbleDoodleClear">Очистить</string>
+    <string name="NexusBubbleDoodleSave">Сохранить</string>
+
+    <string name="NexusBubbleSavePreset">Сохранить пресет</string>
+    <string name="NexusBubblePresetNameHint">Название пресета</string>
+    <string name="NexusBubbleExportCode">Скопировать код</string>
+    <string name="NexusBubbleExportFile">Поделиться файлом</string>
+    <string name="NexusBubbleImportCode">Импорт по коду</string>
+    <string name="NexusBubbleImportFile">Импорт из файла</string>
+    <string name="NexusBubbleImportHint">Вставьте код .nexusbubble</string>
+    <string name="NexusBubbleNoSavedPresets">Сохранённых пресетов пока нет</string>
+
+    <string name="NexusBubblePresetSaved">Пресет сохранён</string>
+    <string name="NexusBubblePresetApplied">Пресет применён</string>
+    <string name="NexusBubblePresetDeleted">Пресет удалён</string>
+    <string name="NexusBubbleCopiedToClipboard">Код пресета скопирован в буфер</string>
+    <string name="NexusBubbleImportSuccess">Пресет импортирован</string>
+    <string name="NexusBubbleImportFailed">Не удалось импортировать пресет</string>
+    <string name="NexusBubbleImageLoadFailed">Не удалось загрузить изображение</string>
+    <string name="NexusBubbleResetStyle">Сбросить на стандарт</string>
+</resources>

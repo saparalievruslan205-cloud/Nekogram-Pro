@@ -1,4 +1,7 @@
 #include <jni.h>
+#include <array>
+#include <atomic>
+#include <mutex>
 #include "tgnet/ApiScheme.h"
 #include "tgnet/BuffersStorage.h"
 #include "tgnet/NativeByteBuffer.h"
@@ -78,312 +81,30 @@ static JNINativeMethod NativeByteBufferMethods[] = {
         {"native_getJavaByteBuffer", "(J)Ljava/nio/ByteBuffer;", (void *) getJavaByteBuffer}
 };
 
-jlong getCurrentTimeMillis(JNIEnv *env, jclass c, jint instanceNum) {
-    return ConnectionsManager::getInstance(instanceNum).getCurrentTimeMillis() + ((jlong) ConnectionsManager::getInstance(instanceNum).getTimeDifference()) * 1000;
-}
-
-jint getCurrentTime(JNIEnv *env, jclass c, jint instanceNum) {
-    return ConnectionsManager::getInstance(instanceNum).getCurrentTime();
-}
-
-jint getCurrentPingTime(JNIEnv *env, jclass c, jint instanceNum) {
-    return ConnectionsManager::getInstance(instanceNum).getCurrentPingTime();
-}
-
-jint getCurrentDatacenterId(JNIEnv *env, jclass c, jint instanceNum) {
-    return ConnectionsManager::getInstance(instanceNum).getCurrentDatacenterId();
-}
-
-jlong getCurrentAuthKeyId(JNIEnv *env, jclass c, jint instanceNum) {
-    return ConnectionsManager::getInstance(instanceNum).getCurrentAuthKeyId();
-}
-
-jint isTestBackend(JNIEnv *env, jclass c, jint instanceNum) {
-    return ConnectionsManager::getInstance(instanceNum).isTestBackend() ? 1 : 0;
-}
-
-jint getTimeDifference(JNIEnv *env, jclass c, jint instanceNum) {
-    return ConnectionsManager::getInstance(instanceNum).getTimeDifference();
-}
-
-void sendRequest(JNIEnv *env, jclass c, jint instanceNum, jlong object, jint flags, jint datacenterId, jint connectionType, jboolean immediate, jint token, jint downloadSize) {
-    TL_api_request *request = new TL_api_request();
-    request->request = (NativeByteBuffer *) (intptr_t) object;
-    request->downloadSize = downloadSize > 0 ? (uint32_t) downloadSize : 0;
-    ConnectionsManager::getInstance(instanceNum).sendRequest(request, ([instanceNum, token](TLObject *response, TL_error *error, int32_t networkType, int64_t responseTime, int64_t msgId, int32_t dcId) {
-        TL_api_response *resp = (TL_api_response *) response;
-        jlong ptr = 0;
-        jint errorCode = 0;
-        jstring errorText = nullptr;
-        if (resp != nullptr) {
-            ptr = (jlong) resp->response.get();
-        } else if (error != nullptr) {
-            errorCode = error->code;
-            const char *text = error->text.c_str();
-            size_t size = error->text.size();
-            if (check_utf8(text, size)) {
-                errorText = jniEnv[instanceNum]->NewStringUTF(text);
-            } else {
-                errorText = jniEnv[instanceNum]->NewStringUTF("UTF-8 ERROR");
-            }
-        }
-        jniEnv[instanceNum]->CallStaticVoidMethod(jclass_ConnectionsManager, jclass_ConnectionsManager_onRequestComplete, instanceNum, token, ptr, errorCode, errorText, networkType, responseTime, msgId, dcId);
-        if (errorText != nullptr) {
-            jniEnv[instanceNum]->DeleteLocalRef(errorText);
-        }
-    }), ([instanceNum, token] {
-        jniEnv[instanceNum]->CallStaticVoidMethod(jclass_ConnectionsManager, jclass_ConnectionsManager_onRequestQuickAck, instanceNum, token);
-    }), ([instanceNum, token] {
-        jniEnv[instanceNum]->CallStaticVoidMethod(jclass_ConnectionsManager, jclass_ConnectionsManager_onRequestWriteToSocket, instanceNum, token);
-    }), ([instanceNum, token] {
-        jniEnv[instanceNum]->CallStaticVoidMethod(jclass_ConnectionsManager, jclass_ConnectionsManager_onRequestClear, instanceNum, token, false);
-    }), (uint32_t) flags, (uint32_t) datacenterId, (ConnectionType) connectionType, immediate, token);
-}
-
-void cancelRequest(JNIEnv *env, jclass c, jint instanceNum, jint token, jboolean notifyServer) {
-    return ConnectionsManager::getInstance(instanceNum).cancelRequest(token, notifyServer, ([instanceNum, token]() -> void {
-        jniEnv[instanceNum]->CallStaticVoidMethod(jclass_ConnectionsManager, jclass_ConnectionsManager_onRequestClear, instanceNum, token, true);
-    }));
-}
-
-void failNotRunningRequest(JNIEnv *env, jclass c, jint instanceNum, jint token) {
-    return ConnectionsManager::getInstance(instanceNum).failNotRunningRequest(token);
-}
-
-void receivedIntegrityCheckClassic(JNIEnv *env, jclass c, jint instanceNum, jint requestToken, jstring nonce, jstring token) {
-    const char* nonceStr = env->GetStringUTFChars(nonce, 0);
-    const char* tokenStr = env->GetStringUTFChars(token, 0);
-    std::string nonceString = nonceStr;
-    std::string tokenString = tokenStr;
-    ConnectionsManager::getInstance(instanceNum).receivedIntegrityCheckClassic(requestToken, nonceString, tokenString);
-    if (nonceStr != nullptr) {
-        env->ReleaseStringUTFChars(nonce, nonceStr);
-    }
-    if (tokenStr != nullptr) {
-        env->ReleaseStringUTFChars(token, tokenStr);
-    }
-}
-
-void receivedCaptchaResult(JNIEnv *env, jclass c, jint instanceNum, jint requestToken, jint generation, jstring token) {
-    // Always resume the request: a missing token is sent as a failure marker,
-    // otherwise the request would stay in awaitingCaptchaCheck forever.
-    std::string tokenString = "RECAPTCHA_FAILED_TOKEN_NULL";
-    if (token != nullptr) {
-        const char *tokenStr = env->GetStringUTFChars(token, nullptr);
-        if (tokenStr != nullptr) {
-            tokenString = tokenStr;
-            env->ReleaseStringUTFChars(token, tokenStr);
-        }
-    }
-    ConnectionsManager::getInstance(instanceNum).receivedCaptchaResult(requestToken, generation, tokenString);
-}
-
-jboolean isGoodPrime(JNIEnv *env, jclass c, jbyteArray prime, jint g) {
-    jsize length = env->GetArrayLength(prime);
-    jbyte *bytes = env->GetByteArrayElements(prime, NULL);
-    if (bytes == NULL) {
-        DEBUG_E("isGoodPrime: failed to get byte array");
-        return false;
-    }
-    unsigned char *unsignedBytes = (unsigned char *)bytes;
-    BIGNUM *bn = BN_bin2bn(unsignedBytes, length, NULL);
-    if (bn == NULL) {
-        env->ReleaseByteArrayElements(prime, bytes, 0);
-        DEBUG_E("isGoodPrime: failed to convert byte array into BIGNUM");
-        return false;
-    }
-    bool result = Handshake::isGoodPrime(bn, g);
-    BN_free(bn);
-    env->ReleaseByteArrayElements(prime, bytes, 0);
-    return result;
-}
-
-void cleanUp(JNIEnv *env, jclass c, jint instanceNum, jboolean resetKeys) {
-    return ConnectionsManager::getInstance(instanceNum).cleanUp(resetKeys, -1);
-}
-
-void cancelRequestsForGuid(JNIEnv *env, jclass c, jint instanceNum, jint guid) {
-    return ConnectionsManager::getInstance(instanceNum).cancelRequestsForGuid(guid);
-}
-
-void bindRequestToGuid(JNIEnv *env, jclass c, jint instanceNum, jint requestToken, jint guid) {
-    return ConnectionsManager::getInstance(instanceNum).bindRequestToGuid(requestToken, guid);
-}
-
-void applyDatacenterAddress(JNIEnv *env, jclass c, jint instanceNum, jint datacenterId, jstring ipAddress, jint port) {
-    const char *valueStr = env->GetStringUTFChars(ipAddress, 0);
-
-    ConnectionsManager::getInstance(instanceNum).applyDatacenterAddress((uint32_t) datacenterId, std::string(valueStr), (uint32_t) port);
-
-    if (valueStr != 0) {
-        env->ReleaseStringUTFChars(ipAddress, valueStr);
-    }
-}
-
-void setProxySettings(JNIEnv *env, jclass c, jint instanceNum, jstring address, jint port, jstring username, jstring password, jstring secret) {
-    const char *addressStr = env->GetStringUTFChars(address, 0);
-    const char *usernameStr = env->GetStringUTFChars(username, 0);
-    const char *passwordStr = env->GetStringUTFChars(password, 0);
-    const char *secretStr = env->GetStringUTFChars(secret, 0);
-
-    ConnectionsManager::getInstance(instanceNum).setProxySettings(addressStr, (uint16_t) port, usernameStr, passwordStr, secretStr);
-
-    if (addressStr != 0) {
-        env->ReleaseStringUTFChars(address, addressStr);
-    }
-    if (usernameStr != 0) {
-        env->ReleaseStringUTFChars(username, usernameStr);
-    }
-    if (passwordStr != 0) {
-        env->ReleaseStringUTFChars(password, passwordStr);
-    }
-    if (secretStr != 0) {
-        env->ReleaseStringUTFChars(secret, secretStr);
-    }
-}
-
-jint getConnectionState(JNIEnv *env, jclass c, jint instanceNum) {
-    return ConnectionsManager::getInstance(instanceNum).getConnectionState();
-}
-
-void setUserId(JNIEnv *env, jclass c, jint instanceNum, int64_t id) {
-    ConnectionsManager::getInstance(instanceNum).setUserId(id);
-}
-
-void setUserPremium(JNIEnv *env, jclass c, jint instanceNum, bool premium) {
-    ConnectionsManager::getInstance(instanceNum).setUserPremium(premium);
-}
-
-void switchBackend(JNIEnv *env, jclass c, jint instanceNum, jboolean restart) {
-    ConnectionsManager::getInstance(instanceNum).switchBackend(restart);
-}
-
-void pauseNetwork(JNIEnv *env, jclass c, jint instanceNum) {
-    ConnectionsManager::getInstance(instanceNum).pauseNetwork();
-}
-
-void resumeNetwork(JNIEnv *env, jclass c, jint instanceNum, jboolean partial) {
-    ConnectionsManager::getInstance(instanceNum).resumeNetwork(partial);
-}
-
-void updateDcSettings(JNIEnv *env, jclass c, jint instanceNum) {
-    ConnectionsManager::getInstance(instanceNum).updateDcSettings(0, false, false);
-}
-
-void moveDatacenter(JNIEnv *env, jclass c, jint instanceNum, jint datacenterId) {
-    ConnectionsManager::getInstance(instanceNum).moveToDatacenter(datacenterId);
-}
-
-void setIpStrategy(JNIEnv *env, jclass c, jint instanceNum, jbyte value) {
-    ConnectionsManager::getInstance(instanceNum).setIpStrategy((uint8_t) value);
-}
-
-void setNetworkAvailable(JNIEnv *env, jclass c, jint instanceNum, jboolean value, jint networkType, jboolean slow) {
-    ConnectionsManager::getInstance(instanceNum).setNetworkAvailable(value, networkType, slow);
-}
-
-void setPushConnectionEnabled(JNIEnv *env, jclass c, jint instanceNum, jboolean value) {
-    ConnectionsManager::getInstance(instanceNum).setPushConnectionEnabled(value);
-}
-
-void applyDnsConfig(JNIEnv *env, jclass c, jint instanceNum, jlong address, jstring phone, jint date) {
-    const char *phoneStr = env->GetStringUTFChars(phone, 0);
-
-    ConnectionsManager::getInstance(instanceNum).applyDnsConfig((NativeByteBuffer *) (intptr_t) address, phoneStr, date);
-    if (phoneStr != 0) {
-        env->ReleaseStringUTFChars(phone, phoneStr);
-    }
-}
-
-jlong checkProxy(JNIEnv *env, jclass c, jint instanceNum, jstring address, jint port, jstring username, jstring password, jstring secret, jobject requestTimeFunc) {
-    const char *addressStr = env->GetStringUTFChars(address, 0);
-    const char *usernameStr = env->GetStringUTFChars(username, 0);
-    const char *passwordStr = env->GetStringUTFChars(password, 0);
-    const char *secretStr = env->GetStringUTFChars(secret, 0);
-
-    if (requestTimeFunc != nullptr) {
-        DEBUG_REF("sendRequest requestTimeFunc");
-        requestTimeFunc = env->NewGlobalRef(requestTimeFunc);
-    }
-
-    jlong result = ConnectionsManager::getInstance(instanceNum).checkProxy(addressStr, (uint16_t) port, usernameStr, passwordStr, secretStr, [instanceNum, requestTimeFunc](int64_t time) {
-        if (requestTimeFunc != nullptr) {
-            jniEnv[instanceNum]->CallVoidMethod(requestTimeFunc, jclass_RequestTimeDelegate_run, time);
-        }
-    }, requestTimeFunc);
-
-    if (addressStr != 0) {
-        env->ReleaseStringUTFChars(address, addressStr);
-    }
-    if (usernameStr != 0) {
-        env->ReleaseStringUTFChars(username, usernameStr);
-    }
-    if (passwordStr != 0) {
-        env->ReleaseStringUTFChars(password, passwordStr);
-    }
-    if (secretStr != 0) {
-        env->ReleaseStringUTFChars(secret, secretStr);
-    }
-
-    return result;
-}
-
-void importAuthKey(JNIEnv *env, jclass c, jint instanceNum, jint dcId, jbyteArray authKeyArray) {
-    if (authKeyArray == nullptr) {
-        return;
-    }
-
-    jsize length = env->GetArrayLength(authKeyArray);
-    if (length != 256) {
-        return;
-    }
-
-    jbyte *bytes = env->GetByteArrayElements(authKeyArray, nullptr);
-    if (bytes == nullptr) {
-        return;
-    }
-    ConnectionsManager::getInstance(instanceNum).importAuthKey((uint32_t) dcId, (const uint8_t *) bytes);
-    env->ReleaseByteArrayElements(authKeyArray, bytes, JNI_ABORT);
-}
-
-jbyteArray exportAuthKey(JNIEnv *env, jclass c, jint instanceNum, jint dcId) {
-    ByteArray *key = ConnectionsManager::getInstance(instanceNum).exportAuthKey((uint32_t) dcId);
-    if (key == nullptr || key->length != 256) {
-        delete key;
-        return nullptr;
-    }
-
-    jbyteArray result = env->NewByteArray(256);
-    env->SetByteArrayRegion(result, 0, 256, (const jbyte *) key->bytes);
-    delete key;
-
-    return result;
-}
-
 class Delegate : public ConnectiosManagerDelegate {
-    
+
     void onUpdate(int32_t instanceNum) {
         jniEnv[instanceNum]->CallStaticVoidMethod(jclass_ConnectionsManager, jclass_ConnectionsManager_onUpdate, instanceNum);
     }
-    
+
     void onSessionCreated(int32_t instanceNum) {
         jniEnv[instanceNum]->CallStaticVoidMethod(jclass_ConnectionsManager, jclass_ConnectionsManager_onSessionCreated, instanceNum);
     }
-    
+
     void onConnectionStateChanged(ConnectionState state, int32_t instanceNum) {
         jniEnv[instanceNum]->CallStaticVoidMethod(jclass_ConnectionsManager, jclass_ConnectionsManager_onConnectionStateChanged, state, instanceNum);
     }
-    
+
     void onUnparsedMessageReceived(int64_t reqMessageId, NativeByteBuffer *buffer, ConnectionType connectionType, int32_t instanceNum) {
         if (connectionType == ConnectionTypeGeneric) {
             jniEnv[instanceNum]->CallStaticVoidMethod(jclass_ConnectionsManager, jclass_ConnectionsManager_onUnparsedMessageReceived, (jlong) (intptr_t) buffer, instanceNum, reqMessageId);
         }
     }
-    
+
     void onLogout(int32_t instanceNum) {
         jniEnv[instanceNum]->CallStaticVoidMethod(jclass_ConnectionsManager, jclass_ConnectionsManager_onLogout, instanceNum);
     }
-    
+
     void onUpdateConfig(TL_config *config, int32_t instanceNum) {
         NativeByteBuffer *buffer = BuffersStorage::getInstance().getFreeBuffer(config->getObjectSize());
         config->serializeToStream(buffer);
@@ -391,7 +112,7 @@ class Delegate : public ConnectiosManagerDelegate {
         jniEnv[instanceNum]->CallStaticVoidMethod(jclass_ConnectionsManager, jclass_ConnectionsManager_onUpdateConfig, (jlong) (intptr_t) buffer, instanceNum);
         buffer->reuse();
     }
-    
+
     void onInternalPushReceived(int32_t instanceNum) {
         jniEnv[instanceNum]->CallStaticVoidMethod(jclass_ConnectionsManager, jclass_ConnectionsManager_onInternalPushReceived, instanceNum);
     }
@@ -444,6 +165,406 @@ class Delegate : public ConnectiosManagerDelegate {
 
 };
 
+static std::atomic<bool> isJavaInitialized{false};
+static std::array<std::once_flag, MAX_ACCOUNT_COUNT> delegateInitFlags;
+
+static bool isValidInstanceNum(jint instanceNum, const char *caller) {
+    if (instanceNum < 0 || instanceNum >= MAX_ACCOUNT_COUNT) {
+        DEBUG_E("%s: invalid instanceNum %d (max %d)", caller, (int) instanceNum, MAX_ACCOUNT_COUNT);
+        return false;
+    }
+    return true;
+}
+
+static ConnectionsManager &getConnectionsManager(jint instanceNum) {
+    ConnectionsManager &manager = ConnectionsManager::getInstance(instanceNum);
+    if (isJavaInitialized.load(std::memory_order_acquire)) {
+        std::call_once(delegateInitFlags[instanceNum], [&manager]() {
+            manager.setDelegate(new Delegate());
+        });
+    }
+    return manager;
+}
+
+jlong getCurrentTimeMillis(JNIEnv *env, jclass c, jint instanceNum) {
+    if (!isValidInstanceNum(instanceNum, "getCurrentTimeMillis")) {
+        return 0;
+    }
+    ConnectionsManager &manager = getConnectionsManager(instanceNum);
+    return manager.getCurrentTimeMillis() + ((jlong) manager.getTimeDifference()) * 1000;
+}
+
+jint getCurrentTime(JNIEnv *env, jclass c, jint instanceNum) {
+    if (!isValidInstanceNum(instanceNum, "getCurrentTime")) {
+        return 0;
+    }
+    return getConnectionsManager(instanceNum).getCurrentTime();
+}
+
+jint getCurrentPingTime(JNIEnv *env, jclass c, jint instanceNum) {
+    if (!isValidInstanceNum(instanceNum, "getCurrentPingTime")) {
+        return 0;
+    }
+    return getConnectionsManager(instanceNum).getCurrentPingTime();
+}
+
+jint getCurrentDatacenterId(JNIEnv *env, jclass c, jint instanceNum) {
+    if (!isValidInstanceNum(instanceNum, "getCurrentDatacenterId")) {
+        return 0;
+    }
+    return getConnectionsManager(instanceNum).getCurrentDatacenterId();
+}
+
+jlong getCurrentAuthKeyId(JNIEnv *env, jclass c, jint instanceNum) {
+    if (!isValidInstanceNum(instanceNum, "getCurrentAuthKeyId")) {
+        return 0;
+    }
+    return getConnectionsManager(instanceNum).getCurrentAuthKeyId();
+}
+
+jint isTestBackend(JNIEnv *env, jclass c, jint instanceNum) {
+    if (!isValidInstanceNum(instanceNum, "isTestBackend")) {
+        return 0;
+    }
+    return getConnectionsManager(instanceNum).isTestBackend() ? 1 : 0;
+}
+
+jint getTimeDifference(JNIEnv *env, jclass c, jint instanceNum) {
+    if (!isValidInstanceNum(instanceNum, "getTimeDifference")) {
+        return 0;
+    }
+    return getConnectionsManager(instanceNum).getTimeDifference();
+}
+
+void sendRequest(JNIEnv *env, jclass c, jint instanceNum, jlong object, jint flags, jint datacenterId, jint connectionType, jboolean immediate, jint token, jint downloadSize) {
+    if (!isValidInstanceNum(instanceNum, "sendRequest")) {
+        return;
+    }
+    TL_api_request *request = new TL_api_request();
+    request->request = (NativeByteBuffer *) (intptr_t) object;
+    request->downloadSize = downloadSize > 0 ? (uint32_t) downloadSize : 0;
+    getConnectionsManager(instanceNum).sendRequest(request, ([instanceNum, token](TLObject *response, TL_error *error, int32_t networkType, int64_t responseTime, int64_t msgId, int32_t dcId) {
+        TL_api_response *resp = (TL_api_response *) response;
+        jlong ptr = 0;
+        jint errorCode = 0;
+        jstring errorText = nullptr;
+        if (resp != nullptr) {
+            ptr = (jlong) resp->response.get();
+        } else if (error != nullptr) {
+            errorCode = error->code;
+            const char *text = error->text.c_str();
+            size_t size = error->text.size();
+            if (check_utf8(text, size)) {
+                errorText = jniEnv[instanceNum]->NewStringUTF(text);
+            } else {
+                errorText = jniEnv[instanceNum]->NewStringUTF("UTF-8 ERROR");
+            }
+        }
+        jniEnv[instanceNum]->CallStaticVoidMethod(jclass_ConnectionsManager, jclass_ConnectionsManager_onRequestComplete, instanceNum, token, ptr, errorCode, errorText, networkType, responseTime, msgId, dcId);
+        if (errorText != nullptr) {
+            jniEnv[instanceNum]->DeleteLocalRef(errorText);
+        }
+    }), ([instanceNum, token] {
+        jniEnv[instanceNum]->CallStaticVoidMethod(jclass_ConnectionsManager, jclass_ConnectionsManager_onRequestQuickAck, instanceNum, token);
+    }), ([instanceNum, token] {
+        jniEnv[instanceNum]->CallStaticVoidMethod(jclass_ConnectionsManager, jclass_ConnectionsManager_onRequestWriteToSocket, instanceNum, token);
+    }), ([instanceNum, token] {
+        jniEnv[instanceNum]->CallStaticVoidMethod(jclass_ConnectionsManager, jclass_ConnectionsManager_onRequestClear, instanceNum, token, false);
+    }), (uint32_t) flags, (uint32_t) datacenterId, (ConnectionType) connectionType, immediate, token);
+}
+
+void cancelRequest(JNIEnv *env, jclass c, jint instanceNum, jint token, jboolean notifyServer) {
+    if (!isValidInstanceNum(instanceNum, "cancelRequest")) {
+        return;
+    }
+    return getConnectionsManager(instanceNum).cancelRequest(token, notifyServer, ([instanceNum, token]() -> void {
+        jniEnv[instanceNum]->CallStaticVoidMethod(jclass_ConnectionsManager, jclass_ConnectionsManager_onRequestClear, instanceNum, token, true);
+    }));
+}
+
+void failNotRunningRequest(JNIEnv *env, jclass c, jint instanceNum, jint token) {
+    if (!isValidInstanceNum(instanceNum, "failNotRunningRequest")) {
+        return;
+    }
+    return getConnectionsManager(instanceNum).failNotRunningRequest(token);
+}
+
+void receivedIntegrityCheckClassic(JNIEnv *env, jclass c, jint instanceNum, jint requestToken, jstring nonce, jstring token) {
+    if (!isValidInstanceNum(instanceNum, "receivedIntegrityCheckClassic")) {
+        return;
+    }
+    const char* nonceStr = env->GetStringUTFChars(nonce, 0);
+    const char* tokenStr = env->GetStringUTFChars(token, 0);
+    std::string nonceString = nonceStr;
+    std::string tokenString = tokenStr;
+    getConnectionsManager(instanceNum).receivedIntegrityCheckClassic(requestToken, nonceString, tokenString);
+    if (nonceStr != nullptr) {
+        env->ReleaseStringUTFChars(nonce, nonceStr);
+    }
+    if (tokenStr != nullptr) {
+        env->ReleaseStringUTFChars(token, tokenStr);
+    }
+}
+
+void receivedCaptchaResult(JNIEnv *env, jclass c, jint instanceNum, jint requestToken, jint generation, jstring token) {
+    if (!isValidInstanceNum(instanceNum, "receivedCaptchaResult")) {
+        return;
+    }
+    // Always resume the request: a missing token is sent as a failure marker,
+    // otherwise the request would stay in awaitingCaptchaCheck forever.
+    std::string tokenString = "RECAPTCHA_FAILED_TOKEN_NULL";
+    if (token != nullptr) {
+        const char *tokenStr = env->GetStringUTFChars(token, nullptr);
+        if (tokenStr != nullptr) {
+            tokenString = tokenStr;
+            env->ReleaseStringUTFChars(token, tokenStr);
+        }
+    }
+    getConnectionsManager(instanceNum).receivedCaptchaResult(requestToken, generation, tokenString);
+}
+
+jboolean isGoodPrime(JNIEnv *env, jclass c, jbyteArray prime, jint g) {
+    jsize length = env->GetArrayLength(prime);
+    jbyte *bytes = env->GetByteArrayElements(prime, NULL);
+    if (bytes == NULL) {
+        DEBUG_E("isGoodPrime: failed to get byte array");
+        return false;
+    }
+    unsigned char *unsignedBytes = (unsigned char *)bytes;
+    BIGNUM *bn = BN_bin2bn(unsignedBytes, length, NULL);
+    if (bn == NULL) {
+        env->ReleaseByteArrayElements(prime, bytes, 0);
+        DEBUG_E("isGoodPrime: failed to convert byte array into BIGNUM");
+        return false;
+    }
+    bool result = Handshake::isGoodPrime(bn, g);
+    BN_free(bn);
+    env->ReleaseByteArrayElements(prime, bytes, 0);
+    return result;
+}
+
+void cleanUp(JNIEnv *env, jclass c, jint instanceNum, jboolean resetKeys) {
+    if (!isValidInstanceNum(instanceNum, "cleanUp")) {
+        return;
+    }
+    return getConnectionsManager(instanceNum).cleanUp(resetKeys, -1);
+}
+
+void cancelRequestsForGuid(JNIEnv *env, jclass c, jint instanceNum, jint guid) {
+    if (!isValidInstanceNum(instanceNum, "cancelRequestsForGuid")) {
+        return;
+    }
+    return getConnectionsManager(instanceNum).cancelRequestsForGuid(guid);
+}
+
+void bindRequestToGuid(JNIEnv *env, jclass c, jint instanceNum, jint requestToken, jint guid) {
+    if (!isValidInstanceNum(instanceNum, "bindRequestToGuid")) {
+        return;
+    }
+    return getConnectionsManager(instanceNum).bindRequestToGuid(requestToken, guid);
+}
+
+void applyDatacenterAddress(JNIEnv *env, jclass c, jint instanceNum, jint datacenterId, jstring ipAddress, jint port) {
+    if (!isValidInstanceNum(instanceNum, "applyDatacenterAddress")) {
+        return;
+    }
+    const char *valueStr = env->GetStringUTFChars(ipAddress, 0);
+
+    getConnectionsManager(instanceNum).applyDatacenterAddress((uint32_t) datacenterId, std::string(valueStr), (uint32_t) port);
+
+    if (valueStr != 0) {
+        env->ReleaseStringUTFChars(ipAddress, valueStr);
+    }
+}
+
+void setProxySettings(JNIEnv *env, jclass c, jint instanceNum, jstring address, jint port, jstring username, jstring password, jstring secret) {
+    if (!isValidInstanceNum(instanceNum, "setProxySettings")) {
+        return;
+    }
+    const char *addressStr = env->GetStringUTFChars(address, 0);
+    const char *usernameStr = env->GetStringUTFChars(username, 0);
+    const char *passwordStr = env->GetStringUTFChars(password, 0);
+    const char *secretStr = env->GetStringUTFChars(secret, 0);
+
+    getConnectionsManager(instanceNum).setProxySettings(addressStr, (uint16_t) port, usernameStr, passwordStr, secretStr);
+
+    if (addressStr != 0) {
+        env->ReleaseStringUTFChars(address, addressStr);
+    }
+    if (usernameStr != 0) {
+        env->ReleaseStringUTFChars(username, usernameStr);
+    }
+    if (passwordStr != 0) {
+        env->ReleaseStringUTFChars(password, passwordStr);
+    }
+    if (secretStr != 0) {
+        env->ReleaseStringUTFChars(secret, secretStr);
+    }
+}
+
+jint getConnectionState(JNIEnv *env, jclass c, jint instanceNum) {
+    if (!isValidInstanceNum(instanceNum, "getConnectionState")) {
+        return ConnectionStateConnecting;
+    }
+    return getConnectionsManager(instanceNum).getConnectionState();
+}
+
+void setUserId(JNIEnv *env, jclass c, jint instanceNum, int64_t id) {
+    if (!isValidInstanceNum(instanceNum, "setUserId")) {
+        return;
+    }
+    getConnectionsManager(instanceNum).setUserId(id);
+}
+
+void setUserPremium(JNIEnv *env, jclass c, jint instanceNum, bool premium) {
+    if (!isValidInstanceNum(instanceNum, "setUserPremium")) {
+        return;
+    }
+    getConnectionsManager(instanceNum).setUserPremium(premium);
+}
+
+void switchBackend(JNIEnv *env, jclass c, jint instanceNum, jboolean restart) {
+    if (!isValidInstanceNum(instanceNum, "switchBackend")) {
+        return;
+    }
+    getConnectionsManager(instanceNum).switchBackend(restart);
+}
+
+void pauseNetwork(JNIEnv *env, jclass c, jint instanceNum) {
+    if (!isValidInstanceNum(instanceNum, "pauseNetwork")) {
+        return;
+    }
+    getConnectionsManager(instanceNum).pauseNetwork();
+}
+
+void resumeNetwork(JNIEnv *env, jclass c, jint instanceNum, jboolean partial) {
+    if (!isValidInstanceNum(instanceNum, "resumeNetwork")) {
+        return;
+    }
+    getConnectionsManager(instanceNum).resumeNetwork(partial);
+}
+
+void updateDcSettings(JNIEnv *env, jclass c, jint instanceNum) {
+    if (!isValidInstanceNum(instanceNum, "updateDcSettings")) {
+        return;
+    }
+    getConnectionsManager(instanceNum).updateDcSettings(0, false, false);
+}
+
+void moveDatacenter(JNIEnv *env, jclass c, jint instanceNum, jint datacenterId) {
+    if (!isValidInstanceNum(instanceNum, "moveDatacenter")) {
+        return;
+    }
+    getConnectionsManager(instanceNum).moveToDatacenter(datacenterId);
+}
+
+void setIpStrategy(JNIEnv *env, jclass c, jint instanceNum, jbyte value) {
+    if (!isValidInstanceNum(instanceNum, "setIpStrategy")) {
+        return;
+    }
+    getConnectionsManager(instanceNum).setIpStrategy((uint8_t) value);
+}
+
+void setNetworkAvailable(JNIEnv *env, jclass c, jint instanceNum, jboolean value, jint networkType, jboolean slow) {
+    if (!isValidInstanceNum(instanceNum, "setNetworkAvailable")) {
+        return;
+    }
+    getConnectionsManager(instanceNum).setNetworkAvailable(value, networkType, slow);
+}
+
+void setPushConnectionEnabled(JNIEnv *env, jclass c, jint instanceNum, jboolean value) {
+    if (!isValidInstanceNum(instanceNum, "setPushConnectionEnabled")) {
+        return;
+    }
+    getConnectionsManager(instanceNum).setPushConnectionEnabled(value);
+}
+
+void applyDnsConfig(JNIEnv *env, jclass c, jint instanceNum, jlong address, jstring phone, jint date) {
+    if (!isValidInstanceNum(instanceNum, "applyDnsConfig")) {
+        return;
+    }
+    const char *phoneStr = env->GetStringUTFChars(phone, 0);
+
+    getConnectionsManager(instanceNum).applyDnsConfig((NativeByteBuffer *) (intptr_t) address, phoneStr, date);
+    if (phoneStr != 0) {
+        env->ReleaseStringUTFChars(phone, phoneStr);
+    }
+}
+
+jlong checkProxy(JNIEnv *env, jclass c, jint instanceNum, jstring address, jint port, jstring username, jstring password, jstring secret, jobject requestTimeFunc) {
+    if (!isValidInstanceNum(instanceNum, "checkProxy")) {
+        return 0;
+    }
+    const char *addressStr = env->GetStringUTFChars(address, 0);
+    const char *usernameStr = env->GetStringUTFChars(username, 0);
+    const char *passwordStr = env->GetStringUTFChars(password, 0);
+    const char *secretStr = env->GetStringUTFChars(secret, 0);
+
+    if (requestTimeFunc != nullptr) {
+        DEBUG_REF("sendRequest requestTimeFunc");
+        requestTimeFunc = env->NewGlobalRef(requestTimeFunc);
+    }
+
+    jlong result = getConnectionsManager(instanceNum).checkProxy(addressStr, (uint16_t) port, usernameStr, passwordStr, secretStr, [instanceNum, requestTimeFunc](int64_t time) {
+        if (requestTimeFunc != nullptr) {
+            jniEnv[instanceNum]->CallVoidMethod(requestTimeFunc, jclass_RequestTimeDelegate_run, time);
+        }
+    }, requestTimeFunc);
+
+    if (addressStr != 0) {
+        env->ReleaseStringUTFChars(address, addressStr);
+    }
+    if (usernameStr != 0) {
+        env->ReleaseStringUTFChars(username, usernameStr);
+    }
+    if (passwordStr != 0) {
+        env->ReleaseStringUTFChars(password, passwordStr);
+    }
+    if (secretStr != 0) {
+        env->ReleaseStringUTFChars(secret, secretStr);
+    }
+
+    return result;
+}
+
+void importAuthKey(JNIEnv *env, jclass c, jint instanceNum, jint dcId, jbyteArray authKeyArray) {
+    if (!isValidInstanceNum(instanceNum, "importAuthKey")) {
+        return;
+    }
+    if (authKeyArray == nullptr) {
+        return;
+    }
+
+    jsize length = env->GetArrayLength(authKeyArray);
+    if (length != 256) {
+        return;
+    }
+
+    jbyte *bytes = env->GetByteArrayElements(authKeyArray, nullptr);
+    if (bytes == nullptr) {
+        return;
+    }
+    getConnectionsManager(instanceNum).importAuthKey((uint32_t) dcId, (const uint8_t *) bytes);
+    env->ReleaseByteArrayElements(authKeyArray, bytes, JNI_ABORT);
+}
+
+jbyteArray exportAuthKey(JNIEnv *env, jclass c, jint instanceNum, jint dcId) {
+    if (!isValidInstanceNum(instanceNum, "exportAuthKey")) {
+        return nullptr;
+    }
+    ByteArray *key = getConnectionsManager(instanceNum).exportAuthKey((uint32_t) dcId);
+    if (key == nullptr || key->length != 256) {
+        delete key;
+        return nullptr;
+    }
+
+    jbyteArray result = env->NewByteArray(256);
+    env->SetByteArrayRegion(result, 0, 256, (const jbyte *) key->bytes);
+    delete key;
+
+    return result;
+}
+
 void onHostNameResolved(JNIEnv *env, jclass c, jstring host, jlong address, jstring ip, jboolean ipv6) {
     const char *ipStr = env->GetStringUTFChars(ip, 0);
     const char *hostStr = env->GetStringUTFChars(host, 0);
@@ -460,13 +581,19 @@ void onHostNameResolved(JNIEnv *env, jclass c, jstring host, jlong address, jstr
 }
 
 void discardConnection(JNIEnv *env, jclass c,  jint instanceNum, jint datacenerId, jint connectionType) {
-    ConnectionsManager::getInstance(instanceNum).reconnect(datacenerId, connectionType);
+    if (!isValidInstanceNum(instanceNum, "discardConnection")) {
+        return;
+    }
+    getConnectionsManager(instanceNum).reconnect(datacenerId, connectionType);
 }
 
 void setLangCode(JNIEnv *env, jclass c, jint instanceNum, jstring langCode) {
+    if (!isValidInstanceNum(instanceNum, "setLangCode")) {
+        return;
+    }
     const char *langCodeStr = env->GetStringUTFChars(langCode, 0);
 
-    ConnectionsManager::getInstance(instanceNum).setLangCode(std::string(langCodeStr));
+    getConnectionsManager(instanceNum).setLangCode(std::string(langCodeStr));
 
     if (langCodeStr != 0) {
         env->ReleaseStringUTFChars(langCode, langCodeStr);
@@ -474,9 +601,12 @@ void setLangCode(JNIEnv *env, jclass c, jint instanceNum, jstring langCode) {
 }
 
 void setRegId(JNIEnv *env, jclass c, jint instanceNum, jstring regId) {
+    if (!isValidInstanceNum(instanceNum, "setRegId")) {
+        return;
+    }
     const char *regIdStr = env->GetStringUTFChars(regId, 0);
 
-    ConnectionsManager::getInstance(instanceNum).setRegId(std::string(regIdStr));
+    getConnectionsManager(instanceNum).setRegId(std::string(regIdStr));
 
     if (regIdStr != 0) {
         env->ReleaseStringUTFChars(regId, regIdStr);
@@ -484,9 +614,12 @@ void setRegId(JNIEnv *env, jclass c, jint instanceNum, jstring regId) {
 }
 
 void setSystemLangCode(JNIEnv *env, jclass c, jint instanceNum, jstring langCode) {
+    if (!isValidInstanceNum(instanceNum, "setSystemLangCode")) {
+        return;
+    }
     const char *langCodeStr = env->GetStringUTFChars(langCode, 0);
 
-    ConnectionsManager::getInstance(instanceNum).setSystemLangCode(std::string(langCodeStr));
+    getConnectionsManager(instanceNum).setSystemLangCode(std::string(langCodeStr));
 
     if (langCodeStr != 0) {
         env->ReleaseStringUTFChars(langCode, langCodeStr);
@@ -494,6 +627,9 @@ void setSystemLangCode(JNIEnv *env, jclass c, jint instanceNum, jstring langCode
 }
 
 void init(JNIEnv *env, jclass c, jint instanceNum, jint version, jint layer, jint apiId, jstring deviceModel, jstring systemVersion, jstring appVersion, jstring langCode, jstring systemLangCode, jstring configPath, jstring logPath, jstring regId, jstring cFingerprint, jstring installerId, jstring packageId, jint timezoneOffset, jlong userId, jboolean userPremium, jboolean enablePushConnection, jboolean hasNetwork, jint networkType, jint performanceClass) {
+    if (!isValidInstanceNum(instanceNum, "init")) {
+        return;
+    }
     const char *deviceModelStr = env->GetStringUTFChars(deviceModel, 0);
     const char *systemVersionStr = env->GetStringUTFChars(systemVersion, 0);
     const char *appVersionStr = env->GetStringUTFChars(appVersion, 0);
@@ -506,7 +642,7 @@ void init(JNIEnv *env, jclass c, jint instanceNum, jint version, jint layer, jin
     const char *installerIdStr = env->GetStringUTFChars(installerId, 0);
     const char *packageIdStr = env->GetStringUTFChars(packageId, 0);
 
-    ConnectionsManager::getInstance(instanceNum).init((uint32_t) version, layer, apiId, std::string(deviceModelStr), std::string(systemVersionStr), std::string(appVersionStr), std::string(langCodeStr), std::string(systemLangCodeStr), std::string(configPathStr), std::string(logPathStr), std::string(regIdStr), std::string(cFingerprintStr), std::string(installerIdStr), std::string(packageIdStr), timezoneOffset, userId, userPremium, true, enablePushConnection, hasNetwork, networkType, performanceClass);
+    getConnectionsManager(instanceNum).init((uint32_t) version, layer, apiId, std::string(deviceModelStr), std::string(systemVersionStr), std::string(appVersionStr), std::string(langCodeStr), std::string(systemLangCodeStr), std::string(configPathStr), std::string(logPathStr), std::string(regIdStr), std::string(cFingerprintStr), std::string(installerIdStr), std::string(packageIdStr), timezoneOffset, userId, userPremium, true, enablePushConnection, hasNetwork, networkType, performanceClass);
 
     if (deviceModelStr != 0) {
         env->ReleaseStringUTFChars(deviceModel, deviceModelStr);
@@ -543,11 +679,16 @@ void init(JNIEnv *env, jclass c, jint instanceNum, jint version, jint layer, jin
     }
 }
 
+void setRustEngine(JNIEnv *env, jclass c, jint instanceNum, jboolean value) {
+    if (!isValidInstanceNum(instanceNum, "setRustEngine")) {
+        return;
+    }
+    getConnectionsManager(instanceNum).setRustEngineRequested(value);
+}
+
 void setJava(JNIEnv *env, jclass c, jboolean useJavaByteBuffers) {
     ConnectionsManager::useJavaVM(java, useJavaByteBuffers);
-    for (int a = 0; a < MAX_ACCOUNT_COUNT; a++) {
-        ConnectionsManager::getInstance(a).setDelegate(new Delegate());
-    }
+    isJavaInitialized.store(true, std::memory_order_release);
 }
 
 static const char *ConnectionsManagerClassPathName = "org/telegram/tgnet/ConnectionsManager";
@@ -581,6 +722,7 @@ static JNINativeMethod ConnectionsManagerMethods[] = {
         {"native_setNetworkAvailable", "(IZIZ)V", (void *) setNetworkAvailable},
         {"native_setPushConnectionEnabled", "(IZ)V", (void *) setPushConnectionEnabled},
         {"native_setJava", "(Z)V", (void *) setJava},
+        {"native_setRustEngine", "(IZ)V", (void *) setRustEngine},
         {"native_applyDnsConfig", "(IJLjava/lang/String;I)V", (void *) applyDnsConfig},
         {"native_checkProxy", "(ILjava/lang/String;ILjava/lang/String;Ljava/lang/String;Ljava/lang/String;Lorg/telegram/tgnet/RequestTimeDelegate;)J", (void *) checkProxy},
         {"native_onHostNameResolved", "(Ljava/lang/String;JLjava/lang/String;Z)V", (void *) onHostNameResolved},

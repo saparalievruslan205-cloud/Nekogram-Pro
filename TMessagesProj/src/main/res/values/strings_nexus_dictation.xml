@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="NexusDictationTitle">Smart Dictation</string>
+    <string name="NexusDictationProvider">AI Provider</string>
+    <string name="NexusDictationProviderTelegram">Telegram AI (Default)</string>
+    <string name="NexusDictationProviderGemini">Google Gemini</string>
+    <string name="NexusDictationProviderOpenAi">OpenAI-Compatible</string>
+    <string name="NexusDictationBaseUrl">Base URL</string>
+    <string name="NexusDictationModel">Model</string>
+    <string name="NexusDictationApiKey">API Key</string>
+    <string name="NexusDictationApiKeySet">Configured</string>
+    <string name="NexusDictationApiKeyNotSet">Not set</string>
+    <string name="NexusDictationGetGeminiKey">Get free Gemini API key</string>
+    <string name="NexusDictationGetGeminiKeyInfo">Opens Google AI Studio (aistudio.google.com/apikey)</string>
+    <string name="NexusDictationModelCustom">Custom model…</string>
+    <string name="NexusDictationAutoEnhance">Auto-clean after dictation</string>
+    <string name="NexusDictationAutoEnhanceInfo">Automatically clean the dictated fragment once speech recognition stops. Never runs in secret chats.</string>
+    <string name="NexusDictationCleanupLevel">Cleanup level</string>
+    <string name="NexusDictationCleanupLight">Light</string>
+    <string name="NexusDictationCleanupModerate">Moderate</string>
+    <string name="NexusDictationCleanupConcise">Concise</string>
+    <string name="NexusDictationRemoveSelfCorrections">Remove self-corrections</string>
+    <string name="NexusDictationRemoveSelfCorrectionsInfo">Drop mistaken fragments that you immediately correct or rephrase while speaking.</string>
+    <string name="NexusDictationEnhanceWholeDraft">Process whole draft</string>
+    <string name="NexusDictationEnhanceWholeDraftInfo">When disabled, only the newly dictated fragment is sent for cleanup, keeping existing draft text private.</string>
+    <string name="NexusDictationCustomPrompt">Custom system prompt</string>
+    <string name="NexusDictationCustomPromptDefault">Built-in prompt</string>
+    <string name="NexusDictationResetPrompt">Reset to built-in prompt</string>
+    <string name="NexusDictationSecretChatBlocked">Cloud AI cleanup is disabled in secret chats.</string>
+    <string name="NexusDictationNotConfigured">Configure API key, HTTPS URL, and model in Smart Dictation settings.</string>
+</resources>

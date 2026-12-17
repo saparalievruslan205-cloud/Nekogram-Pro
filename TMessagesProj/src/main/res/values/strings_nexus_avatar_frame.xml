@@ -1,0 +1,71 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="NexusAvatarFrameTitle">Avatar Frame Studio</string>
+    <string name="NexusAvatarFrameSubtitle">Personal frame around your avatar everywhere</string>
+    <string name="NexusAvatarFrameEnable">Enable avatar frame</string>
+    <string name="NexusAvatarFrameEnableDesc">Show your custom frame on your avatar in chats, profile, and drawer</string>
+
+    <string name="NexusAvatarFramePreviewLarge">Profile preview</string>
+    <string name="NexusAvatarFramePreviewSmall">42dp chat list</string>
+
+    <string name="NexusAvatarFrameSectionPresets">Artistic Presets</string>
+    <string name="NexusAvatarFrameSectionSaved">Saved Presets</string>
+    <string name="NexusAvatarFrameSectionColors">Colors &amp; Ring</string>
+    <string name="NexusAvatarFrameSectionImage">Custom PNG / WebP Frame</string>
+    <string name="NexusAvatarFrameSectionDoodle">Finger Doodle</string>
+    <string name="NexusAvatarFrameSectionShare">Import &amp; Export</string>
+
+    <string name="NexusAvatarFramePresetNone">None</string>
+    <string name="NexusAvatarFramePresetNeon">Neon Ring</string>
+    <string name="NexusAvatarFramePresetFrost">Winter Frost</string>
+    <string name="NexusAvatarFramePresetCat">Cat Ears</string>
+    <string name="NexusAvatarFramePresetCapybara">Capybara</string>
+    <string name="NexusAvatarFramePresetSakura">Sakura</string>
+    <string name="NexusAvatarFramePresetCyber">Cyber Orbit</string>
+    <string name="NexusAvatarFramePresetGlass">Liquid Glass</string>
+    <string name="NexusAvatarFramePresetCustom">Custom</string>
+
+    <string name="NexusAvatarFramePrimaryColor">Primary color</string>
+    <string name="NexusAvatarFrameSecondaryColor">Secondary color</string>
+    <string name="NexusAvatarFrameStrokeWidth">Ring thickness</string>
+    <string name="NexusAvatarFrameGlowIntensity">Glow intensity</string>
+    <string name="NexusAvatarFrameGradientAngle">Gradient / orbit angle</string>
+    <string name="NexusAvatarFrameOpacity">Frame opacity</string>
+
+    <string name="NexusAvatarFrameUploadImage">Choose PNG / WebP</string>
+    <string name="NexusAvatarFrameRemoveImage">Remove image</string>
+    <string name="NexusAvatarFrameImageScale">Image scale</string>
+    <string name="NexusAvatarFrameImageRotation">Image rotation</string>
+    <string name="NexusAvatarFrameImageAlpha">Image opacity</string>
+    <string name="NexusAvatarFrameImageLoaded">Custom frame image applied</string>
+    <string name="NexusAvatarFrameImageLoadFailed">Could not decode image</string>
+
+    <string name="NexusAvatarFrameDrawDoodle">Draw around avatar</string>
+    <string name="NexusAvatarFrameClearDoodle">Clear doodle</string>
+    <string name="NexusAvatarFrameDoodleTitle">Draw Around Avatar</string>
+    <string name="NexusAvatarFrameDoodleHint">Draw with your finger around the dashed circle</string>
+    <string name="NexusAvatarFrameDoodleBrush">Brush</string>
+    <string name="NexusAvatarFrameDoodleEraser">Eraser</string>
+    <string name="NexusAvatarFrameDoodleUndo">Undo</string>
+    <string name="NexusAvatarFrameDoodleClear">Clear</string>
+    <string name="NexusAvatarFrameDoodleSave">Save drawing</string>
+    <string name="NexusAvatarFrameDoodleSaved">Drawing saved to frame</string>
+    <string name="NexusAvatarFrameDoodleSize">Brush size</string>
+
+    <string name="NexusAvatarFrameSavePreset">Save preset</string>
+    <string name="NexusAvatarFrameSavePresetHint">Preset name</string>
+    <string name="NexusAvatarFramePresetSaved">Preset saved</string>
+    <string name="NexusAvatarFrameDeletePresetTitle">Delete preset?</string>
+    <string name="NexusAvatarFrameDeletePresetMsg">Delete \"%s\" from saved presets?</string>
+    <string name="NexusAvatarFramePresetDeleted">Preset deleted</string>
+
+    <string name="NexusAvatarFrameExport">Export .nexusframe</string>
+    <string name="NexusAvatarFrameImport">Import .nexusframe</string>
+    <string name="NexusAvatarFrameExported">Frame exported successfully</string>
+    <string name="NexusAvatarFrameExportFailed">Failed to export frame</string>
+    <string name="NexusAvatarFrameImported">Frame imported and applied</string>
+    <string name="NexusAvatarFrameImportFailed">Invalid or oversized .nexusframe file</string>
+
+    <string name="NexusAvatarFrameHexColorTitle">Custom HEX Color</string>
+    <string name="NexusAvatarFrameHexColorHint">#RRGGBB</string>
+</resources>

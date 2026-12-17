@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="NexusProfileStudio">Nexus Profile Studio</string>
+    <string name="NexusProfileStudioSubtitle">Custom profile backdrop, adaptive colors &amp; Liquid Glass</string>
+    <string name="NexusProfileCustomBackdrop">Custom Profile Backdrop</string>
+    <string name="NexusProfileCustomBackdropInfo">Applies only to your own profile without affecting other profiles or standard themes.</string>
+    <string name="NexusProfilePickImage">Choose Image from Gallery</string>
+    <string name="NexusProfilePresets">Glass Presets</string>
+    <string name="NexusProfilePresetAurora">Aurora</string>
+    <string name="NexusProfilePresetMidnightGlass">Midnight Glass</string>
+    <string name="NexusProfilePresetSunsetSilk">Sunset Silk</string>
+    <string name="NexusProfilePresetWinterFrost">Winter Frost</string>
+    <string name="NexusProfilePresetCyberNeon">Cyber Neon</string>
+    <string name="NexusProfileBlurRadius">Background Blur</string>
+    <string name="NexusProfileDimAlpha">Background Dim</string>
+    <string name="NexusProfileLiquidGlass">Liquid Glass Intensity</string>
+    <string name="NexusProfileAdaptiveButtons">Adaptive Button Colors</string>
+    <string name="NexusProfileAdaptiveButtonsInfo">Automatically extracts dominant and accent colors from your backdrop for buttons and highlights.</string>
+    <string name="NexusProfileExtractedPalette">Extracted Palette</string>
+    <string name="NexusProfileReset">Reset to Default</string>
+    <string name="NexusProfileResetDone">Profile Studio settings reset</string>
+    <string name="NexusProfileImageLoadError">Could not load selected image</string>
+    <string name="NexusProfilePreviewAboutTitle">Bio</string>
+    <string name="NexusProfilePreviewAboutText">Personal space with custom Liquid Glass backdrop and adaptive palette.</string>
+    <string name="NexusProfilePreviewActionPhoto">Photo</string>
+    <string name="NexusProfilePreviewActionBio">Bio</string>
+    <string name="NexusProfilePreviewActionShare">Share</string>
+    <string name="NexusProfilePreviewActionSettings">Settings</string>
+    <string name="NexusProfilePreviewDefaultName">Your Profile</string>
+    <string name="NexusProfilePreviewOnline">online</string>
+</resources>

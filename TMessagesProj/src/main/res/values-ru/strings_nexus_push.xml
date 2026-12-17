@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="NexusPushChannelName">Фоновая служба уведомлений</string>
+    <string name="NexusPushChannelDescription">Поддерживает MTProto-соединение для мгновенных уведомлений на прошивках с агрессивным энергосбережением.</string>
+    <string name="NexusPushNotificationTitle">NexusGram ожидает сообщения</string>
+    <string name="NexusPushNotificationText">Обеспечивает доставку уведомлений в фоне. Можно скрыть в системных настройках уведомлений.</string>
+    <string name="NexusPushKeepAliveTitle">Фоновый сервис Keep-Alive</string>
+    <string name="NexusPushKeepAliveSummary">Защищает уведомления от остановки системой на HyperOS, MIUI, ColorOS, OriginOS и HarmonyOS.</string>
+    <string name="NexusPushAggressiveReconnectTitle">Агрессивное переподключение Push</string>
+    <string name="NexusPushAggressiveReconnectSummary">Автоматически восстанавливает MTProto push-соединение при смене сети и проверках watchdog.</string>
+    <string name="NexusPushWatchdogIntervalTitle">Интервал проверки Watchdog</string>
+    <string name="NexusPushOpenAutoStart">Открыть настройки автозапуска</string>
+    <string name="NexusPushOpenBatteryOptimization">Отключить оптимизацию батареи</string>
+    <string name="NexusPushOpenBackgroundActivity">Настройки фоновой активности</string>
+</resources>

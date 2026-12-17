@@ -1,4 +1,3 @@
-import com.android.build.api.variant.FilterConfiguration
 
 plugins {
     id 'com.android.application'
@@ -48,7 +47,7 @@ android {
         }
     }
 
-    packagingOptions {
+    packaging {
         jniLibs {
             useLegacyPackaging = true
         }
@@ -116,19 +115,5 @@ android {
     dependenciesInfo {
         includeInApk false
         includeInBundle false
-    }
-}
-
-androidComponents {
-    onVariants(selector().all()) { variant ->
-        variant.outputs.each { output ->
-            def abi = output.filters.find { it.filterType == FilterConfiguration.FilterType.ABI }?.identifier
-            def abiName = abi ?: "universal"
-            def baseVersionCode = output.versionCode.get()
-            def isPro = variant.buildType == "debug" || variant.buildType == "release"
-            def versionCode = isPro ? baseVersionCode * 1000 + Integer.parseInt(PRO_REVISION) : baseVersionCode * 10
-            output.outputFileName.set("${isPro ? 'Nekogram-Pro' : 'Nekogram'}-${output.versionName.get()}-${versionCode}-${abiName}.apk")
-            output.versionCode.set(versionCode)
-        }
     }
 }

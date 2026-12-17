@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="NexusProfileStudio">Nexus Profile Studio</string>
+    <string name="NexusProfileStudioSubtitle">Свой фон профиля, адаптивные цвета и Liquid Glass</string>
+    <string name="NexusProfileCustomBackdrop">Кастомный фон профиля</string>
+    <string name="NexusProfileCustomBackdropInfo">Применяется только к вашему профилю и не затрагивает чужие профили или стандартные темы.</string>
+    <string name="NexusProfilePickImage">Выбрать картинку из галереи</string>
+    <string name="NexusProfilePresets">Стеклянные пресеты</string>
+    <string name="NexusProfilePresetAurora">Северное сияние</string>
+    <string name="NexusProfilePresetMidnightGlass">Полночное стекло</string>
+    <string name="NexusProfilePresetSunsetSilk">Закатный шёлк</string>
+    <string name="NexusProfilePresetWinterFrost">Зимний иней</string>
+    <string name="NexusProfilePresetCyberNeon">Кибер-неон</string>
+    <string name="NexusProfileBlurRadius">Размытие фона</string>
+    <string name="NexusProfileDimAlpha">Затемнение</string>
+    <string name="NexusProfileLiquidGlass">Интенсивность Liquid Glass</string>
+    <string name="NexusProfileAdaptiveButtons">Адаптивные цвета кнопок</string>
+    <string name="NexusProfileAdaptiveButtonsInfo">Автоматически подбирает доминирующий и акцентный цвет из фона для кнопок и стеклянных акцентов.</string>
+    <string name="NexusProfileExtractedPalette">Извлечённая палитра</string>
+    <string name="NexusProfileReset">Сбросить</string>
+    <string name="NexusProfileResetDone">Настройки профиля сброшены</string>
+    <string name="NexusProfileImageLoadError">Не удалось загрузить выбранную картинку</string>
+    <string name="NexusProfilePreviewAboutTitle">О себе</string>
+    <string name="NexusProfilePreviewAboutText">Персональный профиль с кастомным фоном Liquid Glass и адаптивной палитрой.</string>
+    <string name="NexusProfilePreviewActionPhoto">Фото</string>
+    <string name="NexusProfilePreviewActionBio">О себе</string>
+    <string name="NexusProfilePreviewActionShare">Поделиться</string>
+    <string name="NexusProfilePreviewActionSettings">Настройки</string>
+    <string name="NexusProfilePreviewDefaultName">Ваш профиль</string>
+    <string name="NexusProfilePreviewOnline">в сети</string>
+</resources>

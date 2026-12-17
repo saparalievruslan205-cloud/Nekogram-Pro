@@ -59,6 +59,7 @@ import org.telegram.messenger.DispatchQueue;
 import org.telegram.messenger.FileLoader;
 import org.telegram.messenger.ImageLocation;
 import org.telegram.messenger.LocaleController;
+import org.telegram.messenger.GalleryAlbums;
 import org.telegram.messenger.MediaController;
 import org.telegram.messenger.MessagesController;
 import org.telegram.messenger.MessagesStorage;
@@ -86,8 +87,13 @@ import org.telegram.ui.Components.RecyclerListView;
 import org.telegram.ui.Components.ScaleStateListAnimator;
 import org.telegram.ui.Components.StickerEmptyView;
 
+import org.telegram.messenger.PagedGalleryIndex;
+import org.telegram.utils.gallery.GalleryStore;
+
 import java.io.File;
 import java.util.ArrayList;
+import java.util.List;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashMap;
 
@@ -226,6 +232,7 @@ public class GalleryListView extends FrameLayout implements NotificationCenter.N
 
             if (index >= 0 && index < photos.size()) {
                 MediaController.PhotoEntry entry = photos.get(index);
+                if (entry == null) return;
                 if (isMultiple()) {
                     if (selectedPhotos.contains(entry)) {
                         selectedPhotos.remove(entry);
@@ -263,6 +270,7 @@ public class GalleryListView extends FrameLayout implements NotificationCenter.N
 
             if (index >= 0 && index < photos.size()) {
                 MediaController.PhotoEntry entry = photos.get(index);
+                if (entry == null) return false;
                 if (selectedPhotos.isEmpty() && !multipleOnClick) {
                     if (selectedPhotos.contains(entry)) {
                         selectedPhotos.remove(entry);
@@ -584,19 +592,24 @@ public class GalleryListView extends FrameLayout implements NotificationCenter.N
             selectButton.setScaleY(0.7f);
         }
 
+        galleryAlbums.update(GalleryStore.peek() != null ? GalleryStore.peek().snapshot() : null, onlyPhotos);
+        if (startAlbum != null && startAlbum != draftsAlbum) {
+            // an album of an earlier gallery screen: the same folder among this screen's albums
+            startAlbum = galleryAlbums.findMedia(startAlbum);
+        }
         updateAlbumsDropDown();
         if (startAlbum != null && (startAlbum != draftsAlbum || drafts.size() > 0)) {
             selectedAlbum = startAlbum;
         } else {
             if (dropDownAlbums == null || dropDownAlbums.isEmpty()) {
-                selectedAlbum = MediaController.allMediaAlbumEntry;
+                selectedAlbum = galleryAlbums.allMedia;
             } else {
                 selectedAlbum = dropDownAlbums.get(0);
             }
         }
         photos = getPhotoEntries(selectedAlbum);
         updateContainsDrafts();
-        if (selectedAlbum == MediaController.allMediaAlbumEntry) {
+        if (selectedAlbum == galleryAlbums.allMedia) {
             dropDown.setText(getString(R.string.ChatGallery));
         } else if (selectedAlbum == draftsAlbum) {
             dropDown.setText(getString(R.string.StoryDraftsAlbum));
@@ -624,18 +637,33 @@ public class GalleryListView extends FrameLayout implements NotificationCenter.N
         searchItem.setVisibility(allow ? View.VISIBLE : View.GONE);
     }
 
-    private ArrayList<MediaController.PhotoEntry> getPhotoEntries(MediaController.AlbumEntry album) {
-        if (album == null) {
-            return new ArrayList<>();
+    private final PagedGalleryIndex.Listener pageListener = new PagedGalleryIndex.Listener() {
+        @Override public void onIndexReady(PagedGalleryIndex index) {}
+
+        @Override public void onPageReady() {
+            if (isAttachedToWindow() && listView != null) AndroidUtilities.updateVisibleRows(listView);
         }
-        ArrayList<MediaController.PhotoEntry> photos = new ArrayList<>();
-        for (int i = 0; i < album.photos.size(); ++i) {
-            MediaController.PhotoEntry entry = album.photos.get(i);
-            if (!onlyPhotos || !entry.isVideo) {
-                photos.add(entry);
+    };
+
+    private final PagedGalleryIndex.Session gallerySession = new PagedGalleryIndex.Session();
+
+    private List<MediaController.PhotoEntry> getPhotoEntries(MediaController.AlbumEntry album) {
+        final PagedGalleryIndex index = galleryAlbums.index();
+        final PagedGalleryIndex.Album source = galleryAlbums.album(album);
+        if (index == null || source == null) return Collections.emptyList();
+        return new java.util.AbstractList<MediaController.PhotoEntry>() {
+            @Override public int size() {
+                return source.size();
             }
-        }
-        return photos;
+
+            @Override public MediaController.PhotoEntry get(int position) {
+                if (index.isClosed()) return null;
+                for (MediaController.PhotoEntry selected : selectedPhotos) {
+                    if (index.findPosition(source, selected) == position) return selected;
+                }
+                return gallerySession.getPhoto(index, source, position, pageListener);
+            }
+        };
     }
 
     public void openSearch() {
@@ -813,14 +841,17 @@ public class GalleryListView extends FrameLayout implements NotificationCenter.N
     private boolean containsDraftFolder, containsDrafts;
 
     public MediaController.AlbumEntry selectedAlbum;
-    public ArrayList<MediaController.PhotoEntry> photos;
+    public List<MediaController.PhotoEntry> photos;
+    /** This screen's gallery albums and photo entries. */
+    private final GalleryAlbums galleryAlbums = new GalleryAlbums();
+    private final GalleryStore.Listener galleryListener = GalleryStore.weakListener(this, GalleryListView::onGalleryUpdate);
     private ArrayList<MediaController.AlbumEntry> dropDownAlbums;
 
     public final ArrayList<MediaController.PhotoEntry> selectedPhotos = new ArrayList<>();
 
     private void updateAlbumsDropDown() {
         dropDownContainer.removeAllSubItems();
-        ArrayList<MediaController.AlbumEntry> albums = MediaController.allMediaAlbums;
+        ArrayList<MediaController.AlbumEntry> albums = galleryAlbums.mediaAlbums;
         dropDownAlbums = new ArrayList<>(albums);
         Collections.sort(dropDownAlbums, (o1, o2) -> {
             if (o1.bucketId == 0 && o2.bucketId != 0) {
@@ -851,7 +882,7 @@ public class GalleryListView extends FrameLayout implements NotificationCenter.N
                 if (album == draftsAlbum) {
                     button = new AlbumButton(getContext(), album.coverPhoto, getString("StoryDraftsAlbum"), drafts.size(), resourcesProvider);
                 } else {
-                    ArrayList<MediaController.PhotoEntry> photoEntries = getPhotoEntries(album);
+                    List<MediaController.PhotoEntry> photoEntries = getPhotoEntries(album);
                     if (photoEntries.isEmpty()) {
                         continue;
                     }
@@ -871,7 +902,7 @@ public class GalleryListView extends FrameLayout implements NotificationCenter.N
         photos = getPhotoEntries(selectedAlbum);
         selectedPhotos.clear();
         updateContainsDrafts();
-        if (selectedAlbum == MediaController.allMediaAlbumEntry) {
+        if (selectedAlbum == galleryAlbums.allMedia) {
             dropDown.setText(getString(R.string.ChatGallery));
         } else if (selectedAlbum == draftsAlbum) {
             dropDown.setText(getString(R.string.StoryDraftsAlbum));
@@ -1612,6 +1643,10 @@ public class GalleryListView extends FrameLayout implements NotificationCenter.N
                 final MediaController.PhotoEntry photo = photos.get(index);
                 cell.setCheckbox(isMultiple(), selectedPhotos.indexOf(photo), cell.currentObject == photo);
                 cell.set(photo);
+                if (photo == null) {
+                    cell.checkBoxContainer.setOnClickListener(null);
+                    return;
+                }
 
                 if (collaging) {
                     cell.checkBoxContainer.setOnClickListener(v -> {
@@ -1678,13 +1713,13 @@ public class GalleryListView extends FrameLayout implements NotificationCenter.N
                 position -= drafts.size();
             }
             if (photos != null && position >= 0 && position < photos.size()) {
-                MediaController.PhotoEntry entry = photos.get(position);
-                if (entry != null) {
-                    long date = entry.dateTaken;
-                    if (Build.VERSION.SDK_INT <= 28) {
-                        date /= 1000;
+                final PagedGalleryIndex index = galleryAlbums.index();
+                final PagedGalleryIndex.Album source = galleryAlbums.album(selectedAlbum);
+                if (index != null && !index.isClosed() && source != null && position < source.size()) {
+                    long date = index.getDate(source, position);
+                    if (date > 0) {
+                        return LocaleController.formatYearMont(date, true);
                     }
-                    return LocaleController.formatYearMont(date, true);
                 }
             }
             return null;
@@ -1760,16 +1795,27 @@ public class GalleryListView extends FrameLayout implements NotificationCenter.N
 
     @Override
     protected void onAttachedToWindow() {
-        NotificationCenter.getGlobalInstance().addWeakObserver(this, NotificationCenter.albumsDidLoad);
+        final GalleryStore store = GalleryStore.getInstance();
+        store.addListener(galleryListener);
+        // a gallery published between the constructor and now (or while detached) did not reach the listener
+        if (store.snapshot() != null) {
+            onGalleryUpdate(this, store.snapshot(), new int[0]);
+        }
         NotificationCenter.getInstance(currentAccount).addWeakObserver(this, NotificationCenter.storiesDraftsUpdated);
+        NotificationCenter.getGlobalInstance().addWeakObserver(this, NotificationCenter.pagedGalleryItemChanged);
+        NotificationCenter.getGlobalInstance().addWeakObserver(this, NotificationCenter.pagedGalleryItemDeleted);
         super.onAttachedToWindow();
-        MediaController.loadGalleryPhotosAlbumsIfNeeded(0);
+        store.load(0);
     }
 
     @Override
     protected void onDetachedFromWindow() {
         super.onDetachedFromWindow();
-        NotificationCenter.getGlobalInstance().removeObserver(this, NotificationCenter.albumsDidLoad);
+        GalleryStore.getInstance().removeListener(galleryListener);
+        NotificationCenter.getGlobalInstance().removeObserver(this, NotificationCenter.pagedGalleryItemChanged);
+        NotificationCenter.getGlobalInstance().removeObserver(this, NotificationCenter.pagedGalleryItemDeleted);
+        if (galleryAlbums.index() != null) galleryAlbums.index().removePageListener(pageListener);
+        gallerySession.close();
         NotificationCenter.getInstance(currentAccount).removeObserver(this, NotificationCenter.storiesDraftsUpdated);
 
         Cell.cleanupQueues();
@@ -1777,31 +1823,60 @@ public class GalleryListView extends FrameLayout implements NotificationCenter.N
 
     @Override
     public void didReceivedNotification(int id, int account, Object... args) {
-        if (id == NotificationCenter.albumsDidLoad) {
-            updateAlbumsDropDown();
-            if (selectedAlbum == null) {
-                if (dropDownAlbums == null || dropDownAlbums.isEmpty()) {
-                    selectedAlbum = MediaController.allMediaAlbumEntry;
-                } else {
-                    selectedAlbum = dropDownAlbums.get(0);
+        if (id == NotificationCenter.storiesDraftsUpdated) {
+            updateDrafts();
+        } else if (id == NotificationCenter.pagedGalleryItemChanged) {
+            if (args != null && args.length >= 1 && args[0] instanceof MediaController.PhotoEntry) {
+                gallerySession.onItemUpdated((MediaController.PhotoEntry) args[0]);
+                if (isAttachedToWindow() && listView != null) {
+                    AndroidUtilities.updateVisibleRows(listView);
                 }
-            } else {
-                for (int a = 0; a < MediaController.allMediaAlbums.size(); a++) {
-                    MediaController.AlbumEntry entry = MediaController.allMediaAlbums.get(a);
-                    if (entry.bucketId == selectedAlbum.bucketId && entry.videoOnly == selectedAlbum.videoOnly) {
-                        selectedAlbum = entry;
-                        break;
+            }
+        } else if (id == NotificationCenter.pagedGalleryItemDeleted) {
+            if (args != null && args.length >= 2 && args[0] instanceof String && args[1] instanceof Integer) {
+                String volume = (String) args[0];
+                int photoId = (Integer) args[1];
+                gallerySession.onItemDeleted(volume, photoId);
+                for (int i = selectedPhotos.size() - 1; i >= 0; i--) {
+                    MediaController.PhotoEntry entry = selectedPhotos.get(i);
+                    if (PagedGalleryIndex.matchesMediaEntry(volume, photoId, entry)) {
+                        selectedPhotos.remove(i);
                     }
                 }
+                if (adapter != null) {
+                    adapter.notifyDataSetChanged();
+                }
             }
-            photos = getPhotoEntries(selectedAlbum);
-            selectedPhotos.clear();
-            updateContainsDrafts();
-            if (adapter != null) {
-                adapter.notifyDataSetChanged();
+        }
+    }
+
+    private static void onGalleryUpdate(GalleryListView view, PagedGalleryIndex current, int[] guids) {
+        PagedGalleryIndex previous = view.galleryAlbums.index();
+        if (previous != null && previous != current) previous.removePageListener(view.pageListener);
+        view.gallerySession.onIndexUpdated(current);
+        view.galleryAlbums.update(current, view.onlyPhotos);
+        view.updateAlbumsDropDown();
+        if (view.selectedAlbum == null) {
+            if (view.dropDownAlbums == null || view.dropDownAlbums.isEmpty()) {
+                view.selectedAlbum = view.galleryAlbums.allMedia;
+            } else {
+                view.selectedAlbum = view.dropDownAlbums.get(0);
             }
-        } else if (id == NotificationCenter.storiesDraftsUpdated) {
-            updateDrafts();
+        } else if (view.selectedAlbum != draftsAlbum) {
+            final MediaController.AlbumEntry same = view.galleryAlbums.findMedia(view.selectedAlbum);
+            view.selectedAlbum = same != null ? same : view.galleryAlbums.allMedia;
+        }
+        view.photos = view.getPhotoEntries(view.selectedAlbum);
+        // a gallery change keeps the selection; only photos whose files are gone leave it
+        for (int i = view.selectedPhotos.size() - 1; i >= 0; i--) {
+            final Object o = view.selectedPhotos.get(i);
+            if (o instanceof MediaController.PhotoEntry && (current == null || !current.isPartial() && current.findPosition(current.getAllMedia(), (MediaController.PhotoEntry) o) < 0)) {
+                view.selectedPhotos.remove(i);
+            }
+        }
+        view.updateContainsDrafts();
+        if (view.adapter != null) {
+            view.adapter.notifyDataSetChanged();
         }
     }
 

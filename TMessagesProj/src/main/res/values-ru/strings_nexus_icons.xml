@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="AppIconNexusSky">Nexus Классика</string>
+    <string name="AppIconNexusMidnight">Nexus Полночь</string>
+    <string name="AppIconNexusLight">Nexus Жемчуг</string>
+    <string name="AppIconNexusNewYear">Nexus Зима</string>
+</resources>

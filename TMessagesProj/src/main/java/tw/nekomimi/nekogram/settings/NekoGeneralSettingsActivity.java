@@ -7,10 +7,8 @@ import android.view.View;
 import androidx.core.text.HtmlCompat;
 
 import org.telegram.messenger.LocaleController;
-import org.telegram.messenger.MessagesController;
 import org.telegram.messenger.R;
 import org.telegram.messenger.UserConfig;
-import org.telegram.messenger.video.VideoAds;
 import org.telegram.tgnet.ConnectionsManager;
 import org.telegram.ui.Cells.TextCheckCell;
 import org.telegram.ui.Components.ItemOptions;
@@ -38,6 +36,9 @@ public class NekoGeneralSettingsActivity extends BaseNekoSettingsActivity {
     private final int doNotTranslateRow = rowId++;
     private final int autoTranslateRow = rowId++;
 
+    private final int hideNewsFromNavRow = rowId++;
+    private final int hideForYouRow = rowId++;
+
     private final int accentAsNotificationColorRow = rowId++;
     private final int silenceNonContactsRow = rowId++;
 
@@ -46,9 +47,6 @@ public class NekoGeneralSettingsActivity extends BaseNekoSettingsActivity {
 
     private final int externalStreamingProtocolRow = rowId++;
 
-    private final int hideSponsoredRow = rowId++;
-    private final int disabledInstantCameraRow = rowId++;
-    private final int askBeforeCallRow = rowId++;
     private final int openArchiveOnPullRow = rowId++;
 
     private CharSequence getTranslationProvider() {
@@ -152,6 +150,13 @@ public class NekoGeneralSettingsActivity extends BaseNekoSettingsActivity {
         }
         items.add(UItem.asShadow(LocaleController.getString(R.string.TranslateMessagesInfo1)));
 
+        if (getMessagesController().newsFeedAllowed()) {
+            items.add(UItem.asHeader(LocaleController.getString(R.string.NewsTitle)));
+            items.add(UItem.asCheck(hideNewsFromNavRow, LocaleController.getString(R.string.HideNewsFromNav)).slug("hideNewsFromNav").setChecked(NekoConfig.hideNewsFromNav));
+            items.add(UItem.asCheck(hideForYouRow, LocaleController.getString(R.string.HideNewsForYou)).slug("hideNewsForYou").setChecked(NekoConfig.hideNewsForYou));
+            items.add(UItem.asShadow(null));
+        }
+
         items.add(UItem.asHeader(LocaleController.getString(R.string.Notifications)));
         items.add(UItem.asCheck(accentAsNotificationColorRow, LocaleController.getString(R.string.AccentAsNotificationColor)).slug("accentAsNotificationColor").setChecked(NekoConfig.accentAsNotificationColor));
         items.add(UItem.asCheck(silenceNonContactsRow, LocaleController.getString(R.string.SilenceNonContacts)).slug("silenceNonContacts").setChecked(NekoConfig.silenceNonContacts));
@@ -179,9 +184,6 @@ public class NekoGeneralSettingsActivity extends BaseNekoSettingsActivity {
         }
 
         items.add(UItem.asHeader(LocaleController.getString(R.string.General)));
-        items.add(UItem.asCheck(hideSponsoredRow, LocaleController.getString(R.string.HideSponsored)).slug("hideSponsored").setChecked(NekoConfig.hideSponsored));
-        items.add(UItem.asCheck(disabledInstantCameraRow, LocaleController.getString(R.string.DisableInstantCamera), LocaleController.getString(R.string.ProAttachCameraDisableDesc)).slug("disabledInstantCamera").setChecked(NekoConfig.disableInstantCamera));
-        items.add(UItem.asCheck(askBeforeCallRow, LocaleController.getString(R.string.AskBeforeCalling)).slug("askBeforeCall").setChecked(NekoConfig.askBeforeCall));
         items.add(UItem.asCheck(openArchiveOnPullRow, LocaleController.getString(R.string.OpenArchiveOnPull)).slug("openArchiveOnPull").setChecked(NekoConfig.openArchiveOnPull));
         items.add(UItem.asShadow(null));
     }
@@ -198,29 +200,6 @@ public class NekoGeneralSettingsActivity extends BaseNekoSettingsActivity {
                 if (UserConfig.getInstance(a).isClientActivated()) {
                     ConnectionsManager.getInstance(a).checkConnection();
                 }
-            }
-        } else if (id == hideSponsoredRow) {
-            NekoConfig.toggleHideSponsored();
-            item.setChecked(NekoConfig.hideSponsored);
-            if (view instanceof TextCheckCell) {
-                ((TextCheckCell) view).setChecked(NekoConfig.hideSponsored);
-            }
-            VideoAds.dropCache();
-            for (int a = 0; a < UserConfig.MAX_ACCOUNT_COUNT; a++) {
-                if (UserConfig.getInstance(a).isClientActivated()) {
-                    MessagesController controller = MessagesController.getInstance(a);
-                    controller.clearSponsoredMessagesCache();
-                    if (NekoConfig.shouldHideSponsored()) {
-                        controller.clearProxyPromoDialog();
-                    } else {
-                        controller.checkPromoInfo(true);
-                    }
-                }
-            }
-        } else if (id == disabledInstantCameraRow) {
-            NekoConfig.toggleDisableInstantCamera();
-            if (view instanceof TextCheckCell) {
-                ((TextCheckCell) view).setChecked(NekoConfig.disableInstantCamera);
             }
         } else if (id == nameOrderRow) {
             ArrayList<String> arrayList = new ArrayList<>();
@@ -259,12 +238,6 @@ public class NekoGeneralSettingsActivity extends BaseNekoSettingsActivity {
             NekoConfig.toggleOpenArchiveOnPull();
             if (view instanceof TextCheckCell) {
                 ((TextCheckCell) view).setChecked(NekoConfig.openArchiveOnPull);
-            }
-        } else if (id == askBeforeCallRow) {
-            NekoConfig.toggleAskBeforeCall();
-            item.setChecked(NekoConfig.askBeforeCall);
-            if (view instanceof TextCheckCell) {
-                ((TextCheckCell) view).setChecked(NekoConfig.askBeforeCall);
             }
         } else if (id == idTypeRow) {
             ArrayList<String> arrayList = new ArrayList<>();
@@ -365,6 +338,17 @@ public class NekoGeneralSettingsActivity extends BaseNekoSettingsActivity {
                 NekoConfig.setForceHttpStreaming(i == 1);
                 listView.adapter.notifyItemChanged(position, PARTIAL);
             });
+        } else if (id == hideNewsFromNavRow) {
+            NekoConfig.toggleHideNewsFromNav();
+            if (view instanceof TextCheckCell) {
+                ((TextCheckCell) view).setChecked(NekoConfig.hideNewsFromNav);
+            }
+        } else if (id == hideForYouRow) {
+            NekoConfig.toggleHideNewsForYou();
+            if (view instanceof TextCheckCell) {
+                ((TextCheckCell) view).setChecked(NekoConfig.hideNewsForYou);
+            }
+            parentLayout.rebuildAllFragmentViews(false, false);
         }
     }
 
@@ -396,12 +380,5 @@ public class NekoGeneralSettingsActivity extends BaseNekoSettingsActivity {
     public void onResume() {
         super.onResume();
         updateLanguageItems();
-        if (listView != null) {
-            var askCallItem = listView.findItemByItemId(askBeforeCallRow);
-            if (askCallItem != null && askCallItem.checked != NekoConfig.askBeforeCall) {
-                askCallItem.setChecked(NekoConfig.askBeforeCall);
-                notifyItemChanged(askBeforeCallRow, PARTIAL);
-            }
-        }
     }
 }

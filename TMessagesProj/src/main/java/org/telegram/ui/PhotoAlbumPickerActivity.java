@@ -80,6 +80,7 @@ import org.telegram.ui.Components.RadialProgressView;
 import org.telegram.ui.Components.RecyclerListView;
 import org.telegram.ui.Components.SizeNotifierFrameLayout;
 
+
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.HashMap;
@@ -611,26 +612,7 @@ public class PhotoAlbumPickerActivity extends BaseFragment implements Notificati
     @SuppressWarnings("unchecked")
     @Override
     public void didReceivedNotification(int id, int account, Object... args) {
-        if (id == NotificationCenter.albumsDidLoad) {
-            int guid = (Integer) args[0];
-            if (classGuid == guid) {
-                if (selectPhotoType == SELECT_TYPE_AVATAR || selectPhotoType == SELECT_TYPE_WALLPAPER || selectPhotoType == SELECT_TYPE_QR || !allowSearchImages) {
-                    albumsSorted = (ArrayList<MediaController.AlbumEntry>) args[2];
-                } else {
-                    albumsSorted = (ArrayList<MediaController.AlbumEntry>) args[1];
-                }
-                if (progressView != null) {
-                    progressView.setVisibility(View.GONE);
-                }
-                if (listView != null && listView.getEmptyView() == null) {
-                    listView.setEmptyView(emptyView);
-                }
-                if (listAdapter != null) {
-                    listAdapter.notifyDataSetChanged();
-                }
-                loading = false;
-            }
-        } else if (id == NotificationCenter.closeChats) {
+        if (id == NotificationCenter.closeChats) {
             removeSelfFromStack(true);
         }
     }

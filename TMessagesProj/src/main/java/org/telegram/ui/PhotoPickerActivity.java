@@ -62,6 +62,8 @@ import org.telegram.messenger.FileLoader;
 import org.telegram.messenger.ImageReceiver;
 import org.telegram.messenger.LocaleController;
 import org.telegram.messenger.MediaController;
+import org.telegram.messenger.PagedGalleryIndex;
+import org.telegram.utils.gallery.GalleryStore;
 import org.telegram.messenger.MessageObject;
 import org.telegram.messenger.MessagesController;
 import org.telegram.messenger.MessagesStorage;
@@ -104,6 +106,7 @@ import org.telegram.ui.Components.StickerEmptyView;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.HashMap;
+import java.util.List;
 
 public class PhotoPickerActivity extends BaseFragment implements NotificationCenter.NotificationCenterDelegate {
 
@@ -184,6 +187,72 @@ public class PhotoPickerActivity extends BaseFragment implements NotificationCen
     private AnimatorSet animatorSet;
 
     private boolean isDocumentsPicker;
+    private PagedGalleryIndex documentIndex;
+    private final PagedGalleryIndex.Session gallerySession = new PagedGalleryIndex.Session();
+    private PagedGalleryPhotoList viewerEntries;
+    private final GalleryStore.Listener galleryListener = GalleryStore.weakListener(this,
+            (picker, current, guids) -> picker.updateDocumentIndex(current));
+    private final PagedGalleryIndex.Listener pageListener = new PagedGalleryIndex.Listener() {
+        @Override public void onIndexReady(PagedGalleryIndex index) {}
+
+        @Override public void onPageReady() {
+            if (viewerEntries != null) PhotoViewer.getInstance().onGalleryPageReady(viewerEntries);
+            if (listView != null) AndroidUtilities.updateVisibleRows(listView);
+        }
+    };
+
+    private void updateDocumentIndex(PagedGalleryIndex current) {
+        if (documentIndex != null && documentIndex != current) documentIndex.removePageListener(pageListener);
+        documentIndex = current;
+        boolean selectionChanged = gallerySession.reconcileSelection(current, selectedPhotos, selectedPhotosOrder);
+        gallerySession.onIndexUpdated(current);
+        if (current == null) {
+            for (int i = selectedPhotosOrder.size() - 1; i >= 0; i--) {
+                Object key = selectedPhotosOrder.get(i);
+                Object entry = selectedPhotos.get(key);
+                if (entry instanceof MediaController.PhotoEntry) {
+                    selectionChanged = true;
+                    selectedPhotos.remove(key);
+                    selectedPhotosOrder.remove(i);
+                }
+            }
+        }
+        if (selectionChanged) {
+            if (selectedCountView != null) updatePhotosButton(0);
+            if (delegate != null) delegate.selectedPhotosChanged();
+        }
+        if (listAdapter != null) listAdapter.notifyDataSetChanged();
+    }
+
+    private int albumSize() {
+        if (!isDocumentsPicker) return selectedAlbum.photos.size();
+        return documentIndex == null || documentIndex.isClosed() ? 0 : documentIndex.getAllMedia().size();
+    }
+
+    private MediaController.PhotoEntry albumPhoto(int position) {
+        if (position < 0 || position >= albumSize()) return null;
+        if (!isDocumentsPicker) return selectedAlbum.photos.get(position);
+        PagedGalleryIndex.Album album = documentIndex.getAllMedia();
+        Object selected = selectedPhotos.get(documentIndex.getPhotoKey(album, position));
+        if (selected instanceof MediaController.PhotoEntry &&
+                documentIndex.findPosition(album, (MediaController.PhotoEntry) selected) == position) {
+            return (MediaController.PhotoEntry) selected;
+        }
+        return gallerySession.getPhoto(documentIndex, album, position, pageListener);
+    }
+
+    private MediaController.PhotoEntry viewerPhoto(int index) {
+        if (viewerEntries == null) return albumPhoto(index);
+        if (index < 0 || index >= viewerEntries.size()) return null;
+        MediaController.PhotoEntry entry = (MediaController.PhotoEntry) viewerEntries.get(index);
+        return documentIndex != null && documentIndex.findPosition(documentIndex.getAllMedia(), entry) >= 0 ? entry : null;
+    }
+
+    private int gridPosition(int index) {
+        if (viewerEntries == null) return index;
+        MediaController.PhotoEntry entry = viewerPhoto(index);
+        return entry == null ? -1 : documentIndex.findPosition(documentIndex.getAllMedia(), entry);
+    }
 
     private ActionBarPopupWindow sendPopupWindow;
     private ActionBarPopupWindow.ActionBarPopupWindowLayout sendPopupLayout;
@@ -212,7 +281,7 @@ public class PhotoPickerActivity extends BaseFragment implements NotificationCen
 
         @Override
         public PhotoViewer.PlaceProviderObject getPlaceForPhoto(MessageObject messageObject, TLRPC.FileLocation fileLocation, int index, boolean needPreview, boolean closing) {
-            PhotoAttachPhotoCell cell = getCellForIndex(index);
+            PhotoAttachPhotoCell cell = getCellForIndex(gridPosition(index));
             if (cell != null) {
                 BackupImageView imageView = cell.getImageView();
                 int[] coords = new int[2];
@@ -232,12 +301,12 @@ public class PhotoPickerActivity extends BaseFragment implements NotificationCen
 
         @Override
         public void updatePhotoAtIndex(int index) {
-            PhotoAttachPhotoCell cell = getCellForIndex(index);
+            PhotoAttachPhotoCell cell = getCellForIndex(gridPosition(index));
             if (cell != null) {
                 if (selectedAlbum != null) {
                     BackupImageView imageView = cell.getImageView();
                     imageView.setOrientation(0, true);
-                    MediaController.PhotoEntry photoEntry = selectedAlbum.photos.get(index);
+                    MediaController.PhotoEntry photoEntry = viewerPhoto(index);
                     if (photoEntry.thumbPath != null) {
                         imageView.setImage(photoEntry.thumbPath, null, Theme.chat_attachEmptyDrawable);
                     } else if (photoEntry.path != null) {
@@ -263,7 +332,7 @@ public class PhotoPickerActivity extends BaseFragment implements NotificationCen
 
         @Override
         public ImageReceiver.BitmapHolder getThumbForPhoto(MessageObject messageObject, TLRPC.FileLocation fileLocation, int index) {
-            PhotoAttachPhotoCell cell = getCellForIndex(index);
+            PhotoAttachPhotoCell cell = getCellForIndex(gridPosition(index));
             if (cell != null) {
                 return cell.getImageView().getImageReceiver().getBitmapSafe();
             }
@@ -281,7 +350,7 @@ public class PhotoPickerActivity extends BaseFragment implements NotificationCen
                 PhotoAttachPhotoCell cell = (PhotoAttachPhotoCell) view;
                 int num = (Integer) view.getTag();
                 if (selectedAlbum != null) {
-                    if (num < 0 || num >= selectedAlbum.photos.size()) {
+                    if (num < 0 || num >= albumSize()) {
                         continue;
                     }
                 } else {
@@ -289,7 +358,7 @@ public class PhotoPickerActivity extends BaseFragment implements NotificationCen
                         continue;
                     }
                 }
-                if (num == index) {
+                if (num == gridPosition(index)) {
                     cell.showCheck(true);
                     break;
                 }
@@ -298,6 +367,7 @@ public class PhotoPickerActivity extends BaseFragment implements NotificationCen
 
         @Override
         public void willHidePhotoViewer() {
+            viewerEntries = null;
             int count = listView.getChildCount();
             for (int a = 0; a < count; a++) {
                 View view = listView.getChildAt(a);
@@ -311,7 +381,8 @@ public class PhotoPickerActivity extends BaseFragment implements NotificationCen
         @Override
         public boolean isPhotoChecked(int index) {
             if (selectedAlbum != null) {
-                return !(index < 0 || index >= selectedAlbum.photos.size()) && selectedPhotos.containsKey(selectedAlbum.photos.get(index).imageId);
+                MediaController.PhotoEntry photo = viewerPhoto(index);
+                return photo != null && selectedPhotos.containsKey(PagedGalleryIndex.photoKey(photo));
             } else {
                 return !(index < 0 || index >= searchResult.size()) && selectedPhotos.containsKey(searchResult.get(index).id);
             }
@@ -321,7 +392,7 @@ public class PhotoPickerActivity extends BaseFragment implements NotificationCen
         public int setPhotoUnchecked(Object object) {
             Object key = null;
             if (object instanceof MediaController.PhotoEntry) {
-                key = ((MediaController.PhotoEntry) object).imageId;
+                key = PagedGalleryIndex.photoKey((MediaController.PhotoEntry) object);
             } else if (object instanceof MediaController.SearchImage) {
                 key = ((MediaController.SearchImage) object).id;
             }
@@ -347,13 +418,13 @@ public class PhotoPickerActivity extends BaseFragment implements NotificationCen
             boolean add = true;
             int num;
             if (selectedAlbum != null) {
-                if (index < 0 || index >= selectedAlbum.photos.size()) {
+                if (viewerPhoto(index) == null) {
                     return -1;
                 }
-                MediaController.PhotoEntry photoEntry = selectedAlbum.photos.get(index);
+                MediaController.PhotoEntry photoEntry = viewerPhoto(index);
                 if ((num = addToSelectedPhotos(photoEntry, -1)) == -1) {
                     photoEntry.editedInfo = videoEditedInfo;
-                    num = selectedPhotosOrder.indexOf(photoEntry.imageId);
+                    num = selectedPhotosOrder.indexOf(PagedGalleryIndex.photoKey(photoEntry));
                 } else {
                     add = false;
                     photoEntry.editedInfo = null;
@@ -375,7 +446,7 @@ public class PhotoPickerActivity extends BaseFragment implements NotificationCen
             for (int a = 0; a < count; a++) {
                 View view = listView.getChildAt(a);
                 int tag = (Integer) view.getTag();
-                if (tag == index) {
+                if (tag == gridPosition(index)) {
                     ((PhotoAttachPhotoCell) view).setChecked(allowIndices ? num : -1, add, false);
                     break;
                 }
@@ -401,10 +472,10 @@ public class PhotoPickerActivity extends BaseFragment implements NotificationCen
         public void sendButtonPressed(int index, VideoEditedInfo videoEditedInfo, boolean notify, int scheduleDate, int scheduleRepeatPeriod, boolean forceDocument) {
             if (selectedPhotos.isEmpty()) {
                 if (selectedAlbum != null) {
-                    if (index < 0 || index >= selectedAlbum.photos.size()) {
+                    if (viewerPhoto(index) == null) {
                         return;
                     }
-                    MediaController.PhotoEntry photoEntry = selectedAlbum.photos.get(index);
+                    MediaController.PhotoEntry photoEntry = viewerPhoto(index);
                     photoEntry.editedInfo = videoEditedInfo;
                     addToSelectedPhotos(photoEntry, -1);
                 } else {
@@ -462,12 +533,27 @@ public class PhotoPickerActivity extends BaseFragment implements NotificationCen
 
     @Override
     public boolean onFragmentCreate() {
+        if (isDocumentsPicker) {
+            GalleryStore.getInstance().addListener(galleryListener);
+            GalleryStore.getInstance().load(0);
+            NotificationCenter.getGlobalInstance().addWeakObserver(this, NotificationCenter.pagedGalleryItemChanged);
+            NotificationCenter.getGlobalInstance().addWeakObserver(this, NotificationCenter.pagedGalleryItemDeleted);
+        }
         NotificationCenter.getInstance(currentAccount).addWeakObserver(this, NotificationCenter.closeChats);
         return super.onFragmentCreate();
     }
 
     @Override
     public void onFragmentDestroy() {
+        if (isDocumentsPicker) {
+            GalleryStore.getInstance().removeListener(galleryListener);
+            NotificationCenter.getGlobalInstance().removeObserver(this, NotificationCenter.pagedGalleryItemChanged);
+            NotificationCenter.getGlobalInstance().removeObserver(this, NotificationCenter.pagedGalleryItemDeleted);
+            if (documentIndex != null) documentIndex.removePageListener(pageListener);
+            gallerySession.close();
+            documentIndex = null;
+            viewerEntries = null;
+        }
         NotificationCenter.getInstance(currentAccount).removeObserver(this, NotificationCenter.closeChats);
         if (imageReqId != 0) {
             ConnectionsManager.getInstance(currentAccount).cancelRequest(imageReqId, true);
@@ -825,9 +911,21 @@ public class PhotoPickerActivity extends BaseFragment implements NotificationCen
                 }
                 return;
             }
-            ArrayList<Object> arrayList;
-            if (selectedAlbum != null) {
-                arrayList = (ArrayList) selectedAlbum.photos;
+            List<Object> arrayList;
+            if (isDocumentsPicker) {
+                MediaController.PhotoEntry clicked = albumPhoto(position);
+                if (clicked == null) return;
+                if (listSort) {
+                    onListItemClick(view, clicked);
+                    return;
+                }
+                viewerEntries = new PagedGalleryPhotoList(clicked, this::albumPhoto,
+                        entry -> documentIndex == null || documentIndex.isClosed() ? -1 :
+                                documentIndex.findPosition(documentIndex.getAllMedia(), (MediaController.PhotoEntry) entry));
+                arrayList = viewerEntries;
+                position = viewerEntries.indexOf(clicked);
+            } else if (selectedAlbum != null) {
+                arrayList = selectedAlbum.photosForViewer();
             } else {
                 arrayList = (ArrayList) searchResult;
             }
@@ -860,7 +958,8 @@ public class PhotoPickerActivity extends BaseFragment implements NotificationCen
         if (maxSelectedPhotos != 1) {
             listView.setOnItemLongClickListener((view, position) -> {
                 if (listSort) {
-                    onListItemClick(view, selectedAlbum.photos.get(position));
+                    if (albumPhoto(position) == null) return false;
+                    onListItemClick(view, albumPhoto(position));
                     return true;
                 } else {
                     if (view instanceof PhotoAttachPhotoCell) {
@@ -890,8 +989,9 @@ public class PhotoPickerActivity extends BaseFragment implements NotificationCen
             public boolean isSelected(int index) {
                 Object key;
                 if (selectedAlbum != null) {
-                    MediaController.PhotoEntry photoEntry = selectedAlbum.photos.get(index);
-                    key = photoEntry.imageId;
+                    MediaController.PhotoEntry photoEntry = albumPhoto(index);
+                    if (photoEntry == null) return false;
+                    key = PagedGalleryIndex.photoKey(photoEntry);
                 } else {
                     MediaController.SearchImage photoEntry = searchResult.get(index);
                     key = photoEntry.id;
@@ -1252,9 +1352,9 @@ public class PhotoPickerActivity extends BaseFragment implements NotificationCen
         }
         if (view instanceof SharedDocumentCell) {
             Integer index = (Integer) view.getTag();
-            MediaController.PhotoEntry photoEntry = selectedAlbum.photos.get(index);
+            MediaController.PhotoEntry photoEntry = albumPhoto(index);
             SharedDocumentCell cell = (SharedDocumentCell) view;
-            cell.setChecked(selectedPhotosOrder.contains(photoEntry.imageId), true);
+            cell.setChecked(photoEntry != null && selectedPhotosOrder.contains(PagedGalleryIndex.photoKey(photoEntry)), true);
         }
         updatePhotosButton(add ? 1 : 2);
         delegate.selectedPhotosChanged();
@@ -1298,6 +1398,35 @@ public class PhotoPickerActivity extends BaseFragment implements NotificationCen
     public void didReceivedNotification(int id, int account, Object... args) {
         if (id == NotificationCenter.closeChats) {
             removeSelfFromStack(true);
+        } else if (id == NotificationCenter.pagedGalleryItemChanged) {
+            if (isDocumentsPicker && args != null && args.length >= 1 && args[0] instanceof MediaController.PhotoEntry) {
+                gallerySession.onItemUpdated((MediaController.PhotoEntry) args[0]);
+                if (listView != null) {
+                    AndroidUtilities.updateVisibleRows(listView);
+                }
+            }
+        } else if (id == NotificationCenter.pagedGalleryItemDeleted) {
+            if (isDocumentsPicker && args != null && args.length >= 2 && args[0] instanceof String && args[1] instanceof Integer) {
+                String volume = (String) args[0];
+                int photoId = (Integer) args[1];
+                gallerySession.onItemDeleted(volume, photoId);
+                boolean selectionChanged = false;
+                for (int i = selectedPhotosOrder.size() - 1; i >= 0; i--) {
+                    Object key = selectedPhotosOrder.get(i);
+                    Object entry = selectedPhotos.get(key);
+                    if (entry instanceof MediaController.PhotoEntry && PagedGalleryIndex.matchesMediaEntry(volume, photoId, (MediaController.PhotoEntry) entry)) {
+                        selectedPhotos.remove(key);
+                        selectedPhotosOrder.remove(i);
+                        selectionChanged = true;
+                    }
+                }
+                if (listAdapter != null) {
+                    listAdapter.notifyDataSetChanged();
+                }
+                if (selectionChanged) {
+                    updateCheckedPhotoIndices();
+                }
+            }
         }
     }
 
@@ -1462,17 +1591,19 @@ public class PhotoPickerActivity extends BaseFragment implements NotificationCen
                 PhotoAttachPhotoCell cell = (PhotoAttachPhotoCell) view;
                 Integer index = (Integer) view.getTag();
                 if (selectedAlbum != null) {
-                    MediaController.PhotoEntry photoEntry = selectedAlbum.photos.get(index);
-                    cell.setNum(allowIndices ? selectedPhotosOrder.indexOf(photoEntry.imageId) : -1);
+                    MediaController.PhotoEntry photoEntry = albumPhoto(index);
+                    if (photoEntry == null) continue;
+                    cell.setNum(allowIndices ? selectedPhotosOrder.indexOf(PagedGalleryIndex.photoKey(photoEntry)) : -1);
                 } else {
                     MediaController.SearchImage photoEntry = searchResult.get(index);
                     cell.setNum(allowIndices ? selectedPhotosOrder.indexOf(photoEntry.id) : -1);
                 }
             } else if (view instanceof SharedDocumentCell) {
                 Integer index = (Integer) view.getTag();
-                MediaController.PhotoEntry photoEntry = selectedAlbum.photos.get(index);
+                MediaController.PhotoEntry photoEntry = albumPhoto(index);
+                if (photoEntry == null) continue;
                 SharedDocumentCell cell = (SharedDocumentCell) view;
-                cell.setChecked(selectedPhotosOrder.indexOf(photoEntry.imageId) != 0, false);
+                cell.setChecked(selectedPhotosOrder.contains(PagedGalleryIndex.photoKey(photoEntry)), false);
             }
         }
     }
@@ -1486,7 +1617,7 @@ public class PhotoPickerActivity extends BaseFragment implements NotificationCen
                 PhotoAttachPhotoCell cell = (PhotoAttachPhotoCell) view;
                 int num = (Integer) cell.getTag();
                 if (selectedAlbum != null) {
-                    if (num < 0 || num >= selectedAlbum.photos.size()) {
+                    if (num < 0 || num >= albumSize()) {
                         continue;
                     }
                 } else {
@@ -1505,7 +1636,7 @@ public class PhotoPickerActivity extends BaseFragment implements NotificationCen
     private int addToSelectedPhotos(Object object, int index) {
         Object key = null;
         if (object instanceof MediaController.PhotoEntry) {
-            key = ((MediaController.PhotoEntry) object).imageId;
+            key = PagedGalleryIndex.photoKey((MediaController.PhotoEntry) object);
         } else if (object instanceof MediaController.SearchImage) {
             key = ((MediaController.SearchImage) object).id;
         }
@@ -1805,7 +1936,7 @@ public class PhotoPickerActivity extends BaseFragment implements NotificationCen
                     return searchResult.size() + (imageSearchEndReached ? 0 : 1);
                 }
             }
-            return selectedAlbum.photos.size();
+            return albumSize();
         }
 
         @Override
@@ -1840,8 +1971,9 @@ public class PhotoPickerActivity extends BaseFragment implements NotificationCen
                             int index = (Integer) v.getTag();
                             boolean added;
                             if (selectedAlbum != null) {
-                                MediaController.PhotoEntry photoEntry = selectedAlbum.photos.get(index);
-                                added = !selectedPhotos.containsKey(photoEntry.imageId);
+                                MediaController.PhotoEntry photoEntry = albumPhoto(index);
+                                if (photoEntry == null) return;
+                                added = !selectedPhotos.containsKey(PagedGalleryIndex.photoKey(photoEntry));
                                 if (added && maxSelectedPhotos > 0 && selectedPhotos.size() >= maxSelectedPhotos) {
                                     checkSlowMode();
                                     return;
@@ -1902,6 +2034,12 @@ public class PhotoPickerActivity extends BaseFragment implements NotificationCen
 
         @Override
         public void onBindViewHolder(RecyclerView.ViewHolder holder, int position) {
+            if (isDocumentsPicker && (holder.getItemViewType() == 0 || holder.getItemViewType() == 2)) {
+                boolean ready = albumPhoto(position) != null;
+                holder.itemView.setVisibility(ready ? View.VISIBLE : View.INVISIBLE);
+                holder.itemView.setTag(position);
+                if (!ready) return;
+            }
             switch (holder.getItemViewType()) {
                 case 0: {
                     PhotoAttachPhotoCell cell = (PhotoAttachPhotoCell) holder.itemView;
@@ -1913,9 +2051,10 @@ public class PhotoPickerActivity extends BaseFragment implements NotificationCen
                     imageView.setOrientation(0, true);
 
                     if (selectedAlbum != null) {
-                        MediaController.PhotoEntry photoEntry = selectedAlbum.photos.get(position);
+                        MediaController.PhotoEntry photoEntry = albumPhoto(position);
+                        Object photoKey = PagedGalleryIndex.photoKey(photoEntry);
                         cell.setPhotoEntry(photoEntry, selectedPhotosOrder.size() > 1, true, false, false);
-                        cell.setChecked(allowIndices ? selectedPhotosOrder.indexOf(photoEntry.imageId) : -1, selectedPhotos.containsKey(photoEntry.imageId), false);
+                        cell.setChecked(allowIndices ? selectedPhotosOrder.indexOf(photoKey) : -1, selectedPhotos.containsKey(photoKey), false);
                         showing = PhotoViewer.isShowingImage(photoEntry.path);
                     } else {
                         MediaController.SearchImage photoEntry = searchResult.get(position);
@@ -1938,10 +2077,10 @@ public class PhotoPickerActivity extends BaseFragment implements NotificationCen
                     break;
                 }
                 case 2: {
-                    MediaController.PhotoEntry photoEntry = selectedAlbum.photos.get(position);
+                    MediaController.PhotoEntry photoEntry = albumPhoto(position);
                     SharedDocumentCell documentCell = (SharedDocumentCell) holder.itemView;
                     documentCell.setPhotoEntry(photoEntry);
-                    documentCell.setChecked(selectedPhotos.containsKey(photoEntry.imageId), false);
+                    documentCell.setChecked(selectedPhotos.containsKey(PagedGalleryIndex.photoKey(photoEntry)), false);
                     documentCell.setTag(position);
                     break;
                 }

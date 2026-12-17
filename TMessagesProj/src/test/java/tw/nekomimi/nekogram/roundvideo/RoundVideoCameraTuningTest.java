@@ -418,4 +418,55 @@ public class RoundVideoCameraTuningTest {
         assertNull(RoundVideoCameraTuning.selectLowLightFriendlyFpsRange(ranges, 0));
         assertNull(RoundVideoCameraTuning.selectStandardFpsRange(null, 30));
     }
+
+    @Test
+    public void tieredFirstFrameTimeoutChecksSessionDropsDualBeforeDisablingIsp() {
+        // (1) Stale timer from a superseded/closed session must never touch the active session.
+        assertEquals(
+                RoundVideoCameraTuning.FirstFrameTimeoutAction.IGNORE_STALE,
+                RoundVideoCameraTuning.decideFirstFrameTimeoutAction(false, true, false, true, false)
+        );
+        assertEquals(
+                RoundVideoCameraTuning.FirstFrameTimeoutAction.IGNORE_STALE,
+                RoundVideoCameraTuning.decideFirstFrameTimeoutAction(false, false, true, true, false)
+        );
+
+        // (2) First timeout in dual-active mode drops dual-active while keeping ISP tuning enabled.
+        assertEquals(
+                RoundVideoCameraTuning.FirstFrameTimeoutAction.FALLBACK_FROM_DUAL_ACTIVE,
+                RoundVideoCameraTuning.decideFirstFrameTimeoutAction(true, true, false, true, false)
+        );
+
+        // First timeout in single-camera mode reopens single camera while keeping ISP tuning enabled.
+        assertEquals(
+                RoundVideoCameraTuning.FirstFrameTimeoutAction.REOPEN_SINGLE_CAMERA,
+                RoundVideoCameraTuning.decideFirstFrameTimeoutAction(true, false, false, true, false)
+        );
+
+        // (3) Second timeout with active ISP disables ISP tuning for the session and retries.
+        assertEquals(
+                RoundVideoCameraTuning.FirstFrameTimeoutAction.DISABLE_ISP_AND_REOPEN,
+                RoundVideoCameraTuning.decideFirstFrameTimeoutAction(true, false, true, true, false)
+        );
+
+        // (4) Subsequent timeout after ISP was disabled (or when ISP was not active) reports error.
+        assertEquals(
+                RoundVideoCameraTuning.FirstFrameTimeoutAction.REPORT_ERROR,
+                RoundVideoCameraTuning.decideFirstFrameTimeoutAction(true, false, true, false, true)
+        );
+        assertEquals(
+                RoundVideoCameraTuning.FirstFrameTimeoutAction.REPORT_ERROR,
+                RoundVideoCameraTuning.decideFirstFrameTimeoutAction(true, false, true, false, false)
+        );
+    }
+
+    @Test
+    public void audioBitrateLiftsTo96KbpsOnlyWhenQualityTuningIsEnabled() {
+        assertEquals(RoundVideoQualityConfig.AUDIO_BITRATE_ENHANCED, RoundVideoQualityConfig.getPreferredAudioBitrate());
+        assertEquals(96_000, RoundVideoQualityConfig.resolveAudioBitrate(true));
+        assertEquals(64_000, RoundVideoQualityConfig.resolveAudioBitrate(false));
+
+        RoundVideoQualityConfig.setEnabled(false);
+        assertEquals(RoundVideoQualityConfig.AUDIO_BITRATE_STANDARD, RoundVideoQualityConfig.getPreferredAudioBitrate());
+    }
 }

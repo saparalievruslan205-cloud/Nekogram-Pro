@@ -48,6 +48,9 @@ import org.telegram.ui.Components.CircularProgressDrawable;
 import org.telegram.ui.Components.CombinedDrawable;
 import org.telegram.ui.Components.CubicBezierInterpolator;
 
+import org.telegram.messenger.PagedGalleryIndex;
+import org.telegram.utils.gallery.GalleryStore;
+
 import java.util.ArrayList;
 import java.util.List;
 
@@ -208,19 +211,16 @@ public class RecordControl extends View implements FlashViews.Invertable {
                 return;
             }
         }
-        MediaController.AlbumEntry albumEntry = MediaController.allMediaAlbumEntry;
-        MediaController.PhotoEntry photoEntry = null;
-        if (albumEntry != null && albumEntry.photos != null && !albumEntry.photos.isEmpty()) {
-            photoEntry = albumEntry.photos.get(0);
-        }
-        if (photoEntry != null && photoEntry.thumbPath != null) {
-            galleryImage.setImage(ImageLocation.getForPath(photoEntry.thumbPath), filter, null, null, noGalleryDrawable, 0, null, null, 0);
-        } else if (photoEntry != null && photoEntry.path != null) {
-            if (photoEntry.isVideo) {
-                galleryImage.setImage(ImageLocation.getForPath("vthumb://" + photoEntry.imageId + ":" + photoEntry.path), filter, null, null, noGalleryDrawable, 0, null, null, 0);
+        // the newest gallery row as it is on disk: an edit made in the attach menu is not the gallery
+        final PagedGalleryIndex gallery = GalleryStore.peek() != null ? GalleryStore.peek().snapshot() : null;
+        final MediaController.PhotoEntry item = gallery != null && gallery.getAllMedia() != null
+                ? gallery.getAllMedia().coverPhoto : null;
+        if (item != null && item.path != null) {
+            if (item.isVideo) {
+                galleryImage.setImage(ImageLocation.getForPath("vthumb://" + item.imageId + ":" + item.path), filter, null, null, noGalleryDrawable, 0, null, null, 0);
             } else {
-                galleryImage.setOrientation(photoEntry.orientation, photoEntry.invert, true);
-                galleryImage.setImage(ImageLocation.getForPath("thumb://" + photoEntry.imageId + ":" + photoEntry.path), filter, null, null, noGalleryDrawable, 0, null, null, 0);
+                galleryImage.setOrientation(item.orientation, 0, true);
+                galleryImage.setImage(ImageLocation.getForPath("thumb://" + item.imageId + ":" + item.path), filter, null, null, noGalleryDrawable, 0, null, null, 0);
             }
         } else {
             galleryImage.setImageBitmap(noGalleryDrawable);

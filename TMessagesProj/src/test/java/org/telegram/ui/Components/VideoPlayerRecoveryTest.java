@@ -142,6 +142,49 @@ public class VideoPlayerRecoveryTest {
         assertTrue(ReflectionHelpers.getField(factory, "enableDecoderFallback"));
     }
 
+    @Test
+    public void recreatePlayerNotifiesDelegateWithReplacementInstanceAndIgnoresReleased() {
+        final ExoPlayer[] recreated = new ExoPlayer[1];
+        final int[] count = new int[1];
+        video.setDelegate(new VideoPlayer.VideoPlayerDelegate() {
+            @Override public void onStateChanged(boolean playWhenReady, int playbackState) {}
+            @Override public void onError(VideoPlayer player, Exception e) {}
+            @Override public void onVideoSizeChanged(int width, int height, int unappliedRotationDegrees, float pixelWidthHeightRatio) {}
+            @Override public void onRenderedFirstFrame() {}
+            @Override public void onSurfaceTextureUpdated(android.graphics.SurfaceTexture surfaceTexture) {}
+            @Override public boolean onSurfaceDestroyed(android.graphics.SurfaceTexture surfaceTexture) { return false; }
+            @Override public void onPlayerRecreated(ExoPlayer player) {
+                recreated[0] = player;
+                count[0]++;
+            }
+        });
+        assertTrue(video.retryWithSoftwareDecoder());
+        shadowOf(Looper.getMainLooper()).idle();
+        assertEquals(1, count[0]);
+        assertSame(video.player, recreated[0]);
+        video.releasePlayer(false);
+    }
+
+    @Test
+    public void recreatePlayerCallbackSkippedIfReleasedBeforeMainThreadRuns() {
+        final int[] count = new int[1];
+        video.setDelegate(new VideoPlayer.VideoPlayerDelegate() {
+            @Override public void onStateChanged(boolean playWhenReady, int playbackState) {}
+            @Override public void onError(VideoPlayer player, Exception e) {}
+            @Override public void onVideoSizeChanged(int width, int height, int unappliedRotationDegrees, float pixelWidthHeightRatio) {}
+            @Override public void onRenderedFirstFrame() {}
+            @Override public void onSurfaceTextureUpdated(android.graphics.SurfaceTexture surfaceTexture) {}
+            @Override public boolean onSurfaceDestroyed(android.graphics.SurfaceTexture surfaceTexture) { return false; }
+            @Override public void onPlayerRecreated(ExoPlayer player) {
+                count[0]++;
+            }
+        });
+        assertTrue(video.retryWithSoftwareDecoder());
+        video.releasePlayer(false);
+        shadowOf(Looper.getMainLooper()).idle();
+        assertEquals(0, count[0]);
+    }
+
     @Implements(ExoPlayer.Builder.class)
     public static class ShadowPlayerBuilder {
         static PlayerState previous;

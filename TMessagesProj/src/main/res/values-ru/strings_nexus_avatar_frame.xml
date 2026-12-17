@@ -1,0 +1,71 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="NexusAvatarFrameTitle">Студия рамок аватарки</string>
+    <string name="NexusAvatarFrameSubtitle">Персональная рамка на вашей аватарке везде</string>
+    <string name="NexusAvatarFrameEnable">Включить рамку аватарки</string>
+    <string name="NexusAvatarFrameEnableDesc">Показывать вашу рамку на аватарке в чатах, профиле и меню</string>
+
+    <string name="NexusAvatarFramePreviewLarge">В профиле</string>
+    <string name="NexusAvatarFramePreviewSmall">42dp в списке чатов</string>
+
+    <string name="NexusAvatarFrameSectionPresets">Художественные рамки</string>
+    <string name="NexusAvatarFrameSectionSaved">Сохранённые пресеты</string>
+    <string name="NexusAvatarFrameSectionColors">Цвета и кольцо</string>
+    <string name="NexusAvatarFrameSectionImage">Своя PNG / WebP рамка</string>
+    <string name="NexusAvatarFrameSectionDoodle">Рисунок пальцем</string>
+    <string name="NexusAvatarFrameSectionShare">Импорт и экспорт</string>
+
+    <string name="NexusAvatarFramePresetNone">Без рамки</string>
+    <string name="NexusAvatarFramePresetNeon">Неон</string>
+    <string name="NexusAvatarFramePresetFrost">Мороз</string>
+    <string name="NexusAvatarFramePresetCat">Ушки</string>
+    <string name="NexusAvatarFramePresetCapybara">Капибара</string>
+    <string name="NexusAvatarFramePresetSakura">Сакура</string>
+    <string name="NexusAvatarFramePresetCyber">Орбита</string>
+    <string name="NexusAvatarFramePresetGlass">Стекло</string>
+    <string name="NexusAvatarFramePresetCustom">Своя</string>
+
+    <string name="NexusAvatarFramePrimaryColor">Основной цвет</string>
+    <string name="NexusAvatarFrameSecondaryColor">Вторичный цвет</string>
+    <string name="NexusAvatarFrameStrokeWidth">Толщина кольца</string>
+    <string name="NexusAvatarFrameGlowIntensity">Свечение</string>
+    <string name="NexusAvatarFrameGradientAngle">Угол градиента / орбиты</string>
+    <string name="NexusAvatarFrameOpacity">Прозрачность рамки</string>
+
+    <string name="NexusAvatarFrameUploadImage">Выбрать PNG / WebP</string>
+    <string name="NexusAvatarFrameRemoveImage">Убрать картинку</string>
+    <string name="NexusAvatarFrameImageScale">Масштаб картинки</string>
+    <string name="NexusAvatarFrameImageRotation">Поворот картинки</string>
+    <string name="NexusAvatarFrameImageAlpha">Прозрачность картинки</string>
+    <string name="NexusAvatarFrameImageLoaded">PNG/WebP рамка применена</string>
+    <string name="NexusAvatarFrameImageLoadFailed">Не удалось загрузить изображение</string>
+
+    <string name="NexusAvatarFrameDrawDoodle">Нарисовать пальцем</string>
+    <string name="NexusAvatarFrameClearDoodle">Удалить рисунок</string>
+    <string name="NexusAvatarFrameDoodleTitle">Рисование вокруг аватарки</string>
+    <string name="NexusAvatarFrameDoodleHint">Рисуйте пальцем вокруг пунктирного круга</string>
+    <string name="NexusAvatarFrameDoodleBrush">Кисть</string>
+    <string name="NexusAvatarFrameDoodleEraser">Ластик</string>
+    <string name="NexusAvatarFrameDoodleUndo">Отмена</string>
+    <string name="NexusAvatarFrameDoodleClear">Очистить</string>
+    <string name="NexusAvatarFrameDoodleSave">Сохранить рисунок</string>
+    <string name="NexusAvatarFrameDoodleSaved">Рисунок добавлен на рамку</string>
+    <string name="NexusAvatarFrameDoodleSize">Толщина кисти</string>
+
+    <string name="NexusAvatarFrameSavePreset">Сохранить пресет</string>
+    <string name="NexusAvatarFrameSavePresetHint">Название пресета</string>
+    <string name="NexusAvatarFramePresetSaved">Пресет сохранён</string>
+    <string name="NexusAvatarFrameDeletePresetTitle">Удалить пресет?</string>
+    <string name="NexusAvatarFrameDeletePresetMsg">Удалить «%s» из сохранённых пресетов?</string>
+    <string name="NexusAvatarFramePresetDeleted">Пресет удалён</string>
+
+    <string name="NexusAvatarFrameExport">Экспорт .nexusframe</string>
+    <string name="NexusAvatarFrameImport">Импорт .nexusframe</string>
+    <string name="NexusAvatarFrameExported">Рамка экспортирована</string>
+    <string name="NexusAvatarFrameExportFailed">Ошибка экспорта рамки</string>
+    <string name="NexusAvatarFrameImported">Рамка импортирована и применена</string>
+    <string name="NexusAvatarFrameImportFailed">Некорректный или слишком большой файл .nexusframe</string>
+
+    <string name="NexusAvatarFrameHexColorTitle">Свой HEX-цвет</string>
+    <string name="NexusAvatarFrameHexColorHint">#RRGGBB</string>
+</resources>
