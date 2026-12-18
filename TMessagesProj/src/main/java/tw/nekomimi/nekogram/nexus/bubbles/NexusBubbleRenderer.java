@@ -268,16 +268,20 @@ public final class NexusBubbleRenderer {
             }
         }
 
+        // Only the first (or standalone) bubble has room for a protruding ornament.
+        // Keep this a draw-time decision so the preset and standalone previews are unchanged.
+        boolean allowOrnamentOverflow = !isTopNear;
+
         // 8. Built-in vector ornaments
         if (style.ornamentType != NexusBubbleStyle.ORNAMENT_NONE) {
-            drawOrnament(canvas, s, style, isOut, drawableAlpha, density);
+            drawOrnament(canvas, s, style, isOut, allowOrnamentOverflow, drawableAlpha, density);
         }
 
         // 9. Custom sticker on corner/edge
         if (style.customStickerPath != null) {
             Bitmap stickerBmp = getCachedBitmap(style.customStickerPath);
             if (stickerBmp != null) {
-                drawCustomSticker(canvas, s, stickerBmp, style, drawableAlpha, density);
+                drawCustomSticker(canvas, s, stickerBmp, style, allowOrnamentOverflow, drawableAlpha, density);
             }
         }
 
@@ -558,6 +562,7 @@ public final class NexusBubbleRenderer {
             @NonNull RenderScratch s,
             @NonNull Bitmap bmp,
             @NonNull NexusBubbleStyle style,
+            boolean allowOverflow,
             int drawableAlpha,
             float density
     ) {
@@ -601,6 +606,10 @@ public final class NexusBubbleRenderer {
                 Math.round(cx + drawW * 0.5f),
                 Math.round(cy + drawH * 0.5f)
         );
+        if (!allowOverflow && (s.dstRect.left < s.bodyRect.left || s.dstRect.top < s.bodyRect.top
+                || s.dstRect.right > s.bodyRect.right || s.dstRect.bottom > s.bodyRect.bottom)) {
+            return;
+        }
         s.bitmapPaint.setAlpha(drawableAlpha);
         canvas.drawBitmap(bmp, s.srcRect, s.dstRect, s.bitmapPaint);
     }
@@ -610,27 +619,30 @@ public final class NexusBubbleRenderer {
             @NonNull RenderScratch s,
             @NonNull NexusBubbleStyle style,
             boolean isOut,
+            boolean allowOverflow,
             int alpha,
             float d
     ) {
         switch (style.ornamentType) {
             case NexusBubbleStyle.ORNAMENT_CAPYBARA:
-                drawCapybaraOrnament(canvas, s, isOut, alpha, d);
+                if (allowOverflow) {
+                    drawCapybaraOrnament(canvas, s, isOut, alpha, d);
+                }
                 break;
             case NexusBubbleStyle.ORNAMENT_CAT_EARS:
-                drawCatEarsOrnament(canvas, s, isOut, alpha, d);
+                drawCatEarsOrnament(canvas, s, isOut, allowOverflow, alpha, d);
                 break;
             case NexusBubbleStyle.ORNAMENT_WINTER_ICICLES:
-                drawWinterIciclesOrnament(canvas, s, alpha, d);
+                drawWinterIciclesOrnament(canvas, s, allowOverflow, alpha, d);
                 break;
             case NexusBubbleStyle.ORNAMENT_SAKURA:
-                drawSakuraOrnament(canvas, s, isOut, alpha, d);
+                drawSakuraOrnament(canvas, s, isOut, allowOverflow, alpha, d);
                 break;
             case NexusBubbleStyle.ORNAMENT_PIXEL_RPG:
                 drawPixelRpgOrnament(canvas, s, style, alpha, d);
                 break;
             case NexusBubbleStyle.ORNAMENT_CYBER_HUD:
-                drawCyberHudOrnament(canvas, s, style, alpha, d);
+                drawCyberHudOrnament(canvas, s, style, allowOverflow, alpha, d);
                 break;
             default:
                 break;
@@ -690,12 +702,13 @@ public final class NexusBubbleRenderer {
     /**
      * Playful cat ears on top + subtle paw print on opposite bottom corner.
      */
-    private static void drawCatEarsOrnament(Canvas canvas, RenderScratch s, boolean isOut, int alpha, float d) {
-        float baseLeft = isOut ? (s.bodyRect.right - 44f * d) : (s.bodyRect.left + 12f * d);
-        float topY = s.bodyRect.top + 1f * d;
-
-        drawSingleCatEar(canvas, s, baseLeft, topY, alpha, d);
-        drawSingleCatEar(canvas, s, baseLeft + 18f * d, topY, alpha, d);
+    private static void drawCatEarsOrnament(Canvas canvas, RenderScratch s, boolean isOut, boolean allowOverflow, int alpha, float d) {
+        if (allowOverflow) {
+            float baseLeft = isOut ? (s.bodyRect.right - 44f * d) : (s.bodyRect.left + 12f * d);
+            float topY = s.bodyRect.top + 1f * d;
+            drawSingleCatEar(canvas, s, baseLeft, topY, alpha, d);
+            drawSingleCatEar(canvas, s, baseLeft + 18f * d, topY, alpha, d);
+        }
 
         // Tiny cat paw print on opposite bottom corner
         float pawX = isOut ? (s.bodyRect.left + 12f * d) : (s.bodyRect.right - 12f * d);
@@ -732,7 +745,7 @@ public final class NexusBubbleRenderer {
     /**
      * Snow cap resting along the top of the bubble + hanging translucent icicles.
      */
-    private static void drawWinterIciclesOrnament(Canvas canvas, RenderScratch s, int alpha, float d) {
+    private static void drawWinterIciclesOrnament(Canvas canvas, RenderScratch s, boolean allowOverflow, int alpha, float d) {
         float left = s.bodyRect.left + 8f * d;
         float right = s.bodyRect.right - 8f * d;
         if (right <= left + 16f * d) {
@@ -743,7 +756,7 @@ public final class NexusBubbleRenderer {
         // Soft snow cap bar
         s.decorPaint.setShader(null);
         s.decorPaint.setColor(applyAlpha(0xEEF0F9FF, alpha));
-        s.tempRectF.set(left, top - 2.5f * d, right, top + 3.5f * d);
+        s.tempRectF.set(left, allowOverflow ? top - 2.5f * d : top, right, top + 3.5f * d);
         canvas.drawRoundRect(s.tempRectF, 3f * d, 3f * d, s.decorPaint);
 
         // Hanging icicles spaced across top edge
@@ -763,19 +776,22 @@ public final class NexusBubbleRenderer {
             canvas.drawPath(s.decorPath, s.decorPaint);
         }
 
-        // Tiny sparkle on top right
-        drawTinySparkle(canvas, s, right - 4f * d, top - 2f * d, 3.2f * d, applyAlpha(0xFFFFFFFF, alpha), d);
+        if (allowOverflow) {
+            // Tiny sparkle above the top right corner.
+            drawTinySparkle(canvas, s, right - 4f * d, top - 2f * d, 3.2f * d, applyAlpha(0xFFFFFFFF, alpha), d);
+        }
     }
 
     /**
      * Cherry blossom flowers on corner + floating petals.
      */
-    private static void drawSakuraOrnament(Canvas canvas, RenderScratch s, boolean isOut, int alpha, float d) {
-        float fx = isOut ? (s.bodyRect.right - 10f * d) : (s.bodyRect.left + 10f * d);
-        float fy = s.bodyRect.top + 4f * d;
-
-        drawSakuraFlower(canvas, s, fx, fy, 5.5f * d, alpha);
-        drawSakuraFlower(canvas, s, fx + (isOut ? -11f : 11f) * d, fy - 2f * d, 3.8f * d, alpha);
+    private static void drawSakuraOrnament(Canvas canvas, RenderScratch s, boolean isOut, boolean allowOverflow, int alpha, float d) {
+        if (allowOverflow) {
+            float fx = isOut ? (s.bodyRect.right - 10f * d) : (s.bodyRect.left + 10f * d);
+            float fy = s.bodyRect.top + 4f * d;
+            drawSakuraFlower(canvas, s, fx, fy, 5.5f * d, alpha);
+            drawSakuraFlower(canvas, s, fx + (isOut ? -11f : 11f) * d, fy - 2f * d, 3.8f * d, alpha);
+        }
 
         // Floating petals on opposite corner
         float px = isOut ? (s.bodyRect.left + 12f * d) : (s.bodyRect.right - 12f * d);
@@ -834,24 +850,24 @@ public final class NexusBubbleRenderer {
     /**
      * Neon cyber HUD corner brackets & technical tick accents.
      */
-    private static void drawCyberHudOrnament(Canvas canvas, RenderScratch s, NexusBubbleStyle style, int alpha, float d) {
+    private static void drawCyberHudOrnament(Canvas canvas, RenderScratch s, NexusBubbleStyle style, boolean allowOverflow, int alpha, float d) {
         int neon = applyAlpha(style.glowEnabled ? style.glowColor : 0xFF00F5D4, alpha);
         s.decorStrokePaint.setColor(neon);
         s.decorStrokePaint.setStrokeWidth(1.8f * d);
 
-        float len = Math.min(10f * d, Math.min(s.bodyRect.width(), s.bodyRect.height()) * 0.28f);
-        float l = s.bodyRect.left - 1f * d;
         float t = s.bodyRect.top - 1f * d;
         float r = s.bodyRect.right + 1f * d;
-        float b = s.bodyRect.bottom + 1f * d;
+        if (allowOverflow) {
+            float len = Math.min(10f * d, Math.min(s.bodyRect.width(), s.bodyRect.height()) * 0.28f);
+            float l = s.bodyRect.left - 1f * d;
+            float b = s.bodyRect.bottom + 1f * d;
 
-        // Top-left bracket
-        canvas.drawLine(l, t + len, l, t, s.decorStrokePaint);
-        canvas.drawLine(l, t, l + len, t, s.decorStrokePaint);
-
-        // Bottom-right bracket
-        canvas.drawLine(r - len, b, r, b, s.decorStrokePaint);
-        canvas.drawLine(r, b, r, b - len, s.decorStrokePaint);
+            // Top-left and bottom-right brackets sit outside the bubble.
+            canvas.drawLine(l, t + len, l, t, s.decorStrokePaint);
+            canvas.drawLine(l, t, l + len, t, s.decorStrokePaint);
+            canvas.drawLine(r - len, b, r, b, s.decorStrokePaint);
+            canvas.drawLine(r, b, r, b - len, s.decorStrokePaint);
+        }
 
         // Top-right technical tick dashes
         s.decorPaint.setShader(null);
