@@ -651,63 +651,66 @@ public final class NexusBubbleRenderer {
 
     /**
      * Cute capybara peeking on top corner with a mandarin orange & green leaf balanced on its head!
+     * Kept within MessageDrawable bounds (>= bodyRect.top - 1.8dp) so ChatMessageCell never clips it.
      */
     private static void drawCapybaraOrnament(Canvas canvas, RenderScratch s, boolean isOut, int alpha, float d) {
-        float cx = isOut ? (s.bodyRect.right - 22f * d) : (s.bodyRect.left + 22f * d);
-        float cy = s.bodyRect.top + 1.5f * d;
+        float u = 0.72f * d;
+        float cx = isOut ? (s.bodyRect.right - 20f * d) : (s.bodyRect.left + 20f * d);
+        float cy = s.bodyRect.top + 10.2f * d;
 
         // Tiny rounded ears
         s.decorPaint.setShader(null);
         s.decorPaint.setColor(applyAlpha(0xFF8D5B3C, alpha));
-        canvas.drawCircle(cx - 8f * d, cy - 5.5f * d, 3.2f * d, s.decorPaint);
-        canvas.drawCircle(cx + 7f * d, cy - 5.5f * d, 3.2f * d, s.decorPaint);
+        canvas.drawCircle(cx - 8f * u, cy - 5.5f * u, 3.2f * u, s.decorPaint);
+        canvas.drawCircle(cx + 7f * u, cy - 5.5f * u, 3.2f * u, s.decorPaint);
 
         // Chubby rounded head
         s.decorPaint.setColor(applyAlpha(0xFFA9744F, alpha));
-        s.tempRectF.set(cx - 12f * d, cy - 7.5f * d, cx + 12f * d, cy + 7.5f * d);
-        canvas.drawRoundRect(s.tempRectF, 7f * d, 6.5f * d, s.decorPaint);
+        s.tempRectF.set(cx - 12f * u, cy - 7.5f * u, cx + 12f * u, cy + 7.5f * u);
+        canvas.drawRoundRect(s.tempRectF, 7f * u, 6.5f * u, s.decorPaint);
 
         // Soft lighter snout
         s.decorPaint.setColor(applyAlpha(0xFFC99B72, alpha));
-        s.tempRectF.set(cx - 6.5f * d, cy - 1.5f * d, cx + 6.5f * d, cy + 5.8f * d);
+        s.tempRectF.set(cx - 6.5f * u, cy - 1.5f * u, cx + 6.5f * u, cy + 5.8f * u);
         canvas.drawOval(s.tempRectF, s.decorPaint);
 
         // Peaceful closed/half-closed eyes & nose
         s.decorStrokePaint.setColor(applyAlpha(0xFF3E2723, alpha));
-        s.decorStrokePaint.setStrokeWidth(1.3f * d);
-        canvas.drawLine(cx - 6.5f * d, cy - 1.8f * d, cx - 3.5f * d, cy - 1.8f * d, s.decorStrokePaint);
-        canvas.drawLine(cx + 3.5f * d, cy - 1.8f * d, cx + 6.5f * d, cy - 1.8f * d, s.decorStrokePaint);
+        s.decorStrokePaint.setStrokeWidth(1.2f * d);
+        canvas.drawLine(cx - 6.5f * u, cy - 1.8f * u, cx - 3.5f * u, cy - 1.8f * u, s.decorStrokePaint);
+        canvas.drawLine(cx + 3.5f * u, cy - 1.8f * u, cx + 6.5f * u, cy - 1.8f * u, s.decorStrokePaint);
 
         // Cute nose dot
         s.decorPaint.setColor(applyAlpha(0xFF3E2723, alpha));
-        canvas.drawCircle(cx, cy + 1.3f * d, 1.4f * d, s.decorPaint);
+        canvas.drawCircle(cx, cy + 1.3f * u, 1.4f * u, s.decorPaint);
 
         // Rosy cheeks
         s.decorPaint.setColor(applyAlpha(0x88FF8A80, alpha));
-        canvas.drawCircle(cx - 7.5f * d, cy + 1.5f * d, 2.0f * d, s.decorPaint);
-        canvas.drawCircle(cx + 7.5f * d, cy + 1.5f * d, 2.0f * d, s.decorPaint);
+        canvas.drawCircle(cx - 7.5f * u, cy + 1.5f * u, 2.0f * u, s.decorPaint);
+        canvas.drawCircle(cx + 7.5f * u, cy + 1.5f * u, 2.0f * u, s.decorPaint);
 
         // Mandarin orange balanced on head!
         s.decorPaint.setColor(applyAlpha(0xFFFF9800, alpha));
-        canvas.drawCircle(cx + 0.5f * d, cy - 10.5f * d, 4.3f * d, s.decorPaint);
+        canvas.drawCircle(cx + 0.5f * u, cy - 10.2f * u, 4.1f * u, s.decorPaint);
         // Orange highlight
         s.decorPaint.setColor(applyAlpha(0x99FFE082, alpha));
-        canvas.drawCircle(cx - 0.8f * d, cy - 11.7f * d, 1.3f * d, s.decorPaint);
-        // Tiny green leaf on mandarin
+        canvas.drawCircle(cx - 0.8f * u, cy - 11.4f * u, 1.2f * u, s.decorPaint);
+        // Tiny green leaf on mandarin (top stays >= bodyRect.top - 1.5dp)
         s.decorPaint.setColor(applyAlpha(0xFF4CAF50, alpha));
-        s.tempRectF.set(cx + 1.2f * d, cy - 16.2f * d, cx + 6.2f * d, cy - 13.0f * d);
+        s.tempRectF.set(cx + 1.2f * u, cy - 15.6f * u, cx + 6.2f * u, cy - 12.6f * u);
         canvas.drawOval(s.tempRectF, s.decorPaint);
     }
 
     /**
      * Playful cat ears on top + subtle paw print on opposite bottom corner.
+     * Kept within MessageDrawable bounds (>= bodyRect.top - 1.5dp) so ChatMessageCell never clips the ear tips.
      */
     private static void drawCatEarsOrnament(Canvas canvas, RenderScratch s, boolean isOut, boolean allowOverflow, int alpha, float d) {
         if (allowOverflow) {
-            float baseLeft = isOut ? (s.bodyRect.right - 44f * d) : (s.bodyRect.left + 12f * d);
-            float topY = s.bodyRect.top + 1f * d;
+            float baseLeft = isOut ? (s.bodyRect.right - 36f * d) : (s.bodyRect.left + 12f * d);
+            float topY = s.bodyRect.top + 7.5f * d;
             drawSingleCatEar(canvas, s, baseLeft, topY, alpha, d);
-            drawSingleCatEar(canvas, s, baseLeft + 18f * d, topY, alpha, d);
+            drawSingleCatEar(canvas, s, baseLeft + 14.5f * d, topY, alpha, d);
         }
 
         // Tiny cat paw print on opposite bottom corner
@@ -724,9 +727,9 @@ public final class NexusBubbleRenderer {
 
     private static void drawSingleCatEar(Canvas canvas, RenderScratch s, float x, float topY, int alpha, float d) {
         s.decorPath.rewind();
-        s.decorPath.moveTo(x, topY + 2f * d);
-        s.decorPath.quadTo(x + 2f * d, topY - 10f * d, x + 7f * d, topY - 9f * d);
-        s.decorPath.quadTo(x + 12f * d, topY - 8f * d, x + 13f * d, topY + 2f * d);
+        s.decorPath.moveTo(x, topY);
+        s.decorPath.quadTo(x + 1.5f * d, topY - 9.0f * d, x + 5.8f * d, topY - 8.5f * d);
+        s.decorPath.quadTo(x + 10.0f * d, topY - 8.0f * d, x + 11.2f * d, topY);
         s.decorPath.close();
         s.decorPaint.setShader(null);
         s.decorPaint.setColor(applyAlpha(0xFFF48FB1, alpha));
@@ -734,9 +737,9 @@ public final class NexusBubbleRenderer {
 
         // Inner pink ear
         s.decorPath.rewind();
-        s.decorPath.moveTo(x + 3f * d, topY + 1f * d);
-        s.decorPath.quadTo(x + 4.5f * d, topY - 6f * d, x + 7f * d, topY - 5.5f * d);
-        s.decorPath.quadTo(x + 9.5f * d, topY - 5f * d, x + 10f * d, topY + 1f * d);
+        s.decorPath.moveTo(x + 2.5f * d, topY - 0.8f * d);
+        s.decorPath.quadTo(x + 3.8f * d, topY - 6.0f * d, x + 5.8f * d, topY - 5.6f * d);
+        s.decorPath.quadTo(x + 7.8f * d, topY - 5.2f * d, x + 8.7f * d, topY - 0.8f * d);
         s.decorPath.close();
         s.decorPaint.setColor(applyAlpha(0xFFFFCDD2, alpha));
         canvas.drawPath(s.decorPath, s.decorPaint);
